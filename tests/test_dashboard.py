@@ -13,6 +13,7 @@ def test_dashboard_empty_state(tmp_path):
     assert page.status_code == 200
     assert 'lang="fa"' in page.text and 'dir="rtl"' in page.text
     assert "گلدآرب" in page.text
+    assert 'id="status"' in page.text
     assert "/static/chart.umd.min.js" in page.text
     assert "cdn" not in page.text.lower()
     script = client.get("/static/chart.umd.min.js")

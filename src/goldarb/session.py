@@ -47,6 +47,9 @@ def payload_from(obs: Observation, feat, portfolio: Portfolio, signal: Signal, o
         "usdt_gap_pct": feat.usdt_gap_pct,
         "pure_grams": portfolio.pure_grams(),
         "cash": portfolio.cash_toman,
+        "grams_18k": portfolio.grams_18k,
+        "paxg_oz": portfolio.paxg_oz,
+        "xaut_oz": portfolio.xaut_oz,
         "gram_wealth": gram_wealth(portfolio.cash_toman, portfolio.pure_grams(), price),
         "quality": obs.quality,
         "signal_action": signal.action,
@@ -138,6 +141,8 @@ def persist_backtest(repo: Repository, result, settings: Settings) -> None:
         body = payload_from(obs, feat, book, signal, origin)
         body["pure_grams"] = result.pure_grams[i]
         body["cash"] = result.cash_path[i]
+        if i < len(result.positions):
+            body.update(result.positions[i])
         body["gram_wealth"] = result.gram_wealth_path[i]
         body["synthetic"] = bool(bar.synthetic)
         repo.save_tick(bar.ts, origin, body)

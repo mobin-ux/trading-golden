@@ -130,6 +130,8 @@ def test_repository_round_trip(settings, tmp_path):
     ticks = repo.ticks(10)
     assert ticks
     assert ticks[-1]["origin"] == "synthetic"
+    assert "grams_18k" in ticks[-1] and "paxg_oz" in ticks[-1]
+    assert len(result.positions) == len(result.pure_grams)
     assert repo.signals(5)
     mode = repo._connect().execute("PRAGMA journal_mode").fetchone()[0]
     assert mode.lower() == "wal"

@@ -62,20 +62,33 @@ function gregorianToJalali(gy, gm, gd) {
   return [jy, jm, jd];
 }
 
-function when(ts) {
+function when(ts, withTime = true) {
   if (!ts) return "";
   const match = String(ts).match(/(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})/);
   if (!match) return faDigits(String(ts).slice(0, 16));
   const [, year, month, day, hour, minute] = match.map(Number);
   const [jy, jm, jd] = gregorianToJalali(year, month, day);
   const pad = (n) => String(n).padStart(2, "0");
-  return faDigits(`${jy}/${pad(jm)}/${pad(jd)} ${pad(hour)}:${pad(minute)}`);
+  const date = faDigits(`${jy}/${pad(jm)}/${pad(jd)}`);
+  return withTime ? `${date} ${faDigits(`${pad(hour)}:${pad(minute)}`)}` : date;
 }
 
 const ACTIONS = { BUY: "خرید", SELL: "فروش", HOLD: "نگهداری", WAIT: "انتظار" };
 const SIDES = { buy: "خرید", sell: "فروش" };
 const VENUES = { gold_18k: "طلای ۱۸ عیار", paxg: "پکس‌گلد", xaut: "تتر گلد", usdt: "تتر" };
 const STATES = { ok: "سالم", error: "خطا", skipped: "متوقف", open: "قطع", closed: "بسته", half_open: "نیمه‌باز" };
+const PROVIDERS = {
+  tgju: "تی‌جی‌جی‌یو",
+  brsapi: "برس‌ای‌پی‌آی",
+  navasan: "نوسان",
+  nobitex: "نوبیتکس",
+  swissquote: "سوئیس‌کوت",
+  binance: "بایننس",
+  yahoo: "یاهو",
+  goldapi: "گلد ای‌پی‌آی",
+  metalsdev: "متالز",
+};
+const BASIS = { futures: "مبنای آتی", paxg_proxy: "نماینده پکس‌گلد", derived_mesghal: "مشتق از مثقال" };
 
 function venue(name) {
   return VENUES[name] || name;
@@ -143,11 +156,14 @@ function chart(id, config) {
   charts[id] = new Chart(ctx, config);
 }
 
-function axis() {
+function axis(kind) {
   return {
     ticks: {
       color: "#a39880",
-      maxTicksLimit: 6,
+      maxTicksLimit: kind === "x" ? 4 : 6,
+      maxRotation: 0,
+      autoSkip: true,
+      autoSkipPadding: kind === "x" ? 18 : 4,
       font: { family: "Vazirmatn" },
       callback(value) {
         if ((this.type === "linear" || this.type === "logarithmic") && typeof value === "number") {
@@ -175,6 +191,64 @@ function legend() {
   return { rtl: true, labels: { color: "#f3efe4", font: { family: "Vazirmatn" } } };
 }
 
+function tip() {
+  return {
+    backgroundColor: "#1c1a16",
+    borderColor: "#3a3428",
+    borderWidth: 1,
+    titleColor: "#e6c36a",
+    bodyColor: "#f3efe4",
+    titleFont: { family: "Vazirmatn" },
+    bodyFont: { family: "Vazirmatn" },
+    callbacks: {
+      label(item) {
+        const value = item.parsed ? item.parsed.y : null;
+        if (value === null || value === undefined || Number.isNaN(value)) return item.dataset.label || "";
+        return `${item.dataset.label}: ${fmtAxis(value)}`;
+      },
+    },
+  };
+}
+
+function chip(text, cls) {
+  return `<span class="${cls || ""}">${esc(text)}</span>`;
+}
+
+function bookPlace(row) {
+  const parts = [];
+  if ((row.grams_18k || 0) > 1e-8) parts.push(VENUES.gold_18k);
+  if ((row.paxg_oz || 0) > 1e-10) parts.push(VENUES.paxg);
+  if ((row.xaut_oz || 0) > 1e-10) parts.push(VENUES.xaut);
+  if ((row.cash || 0) > 1 || !parts.length) parts.push("نقد");
+  return parts.join(" و ");
+}
+
+function coreQuality(flags) {
+  if (!flags) return "نامشخص";
+  if (flags.gold_18k === "bad" || flags.xau_usd === "bad") return "نامعتبر";
+  const fx = [flags.usd_free, flags.usdt].filter((flag) => flag);
+  const intl = [flags.paxg_toman, flags.xaut_toman].filter((flag) => flag);
+  if ((fx.length && fx.every((flag) => flag === "bad")) || (intl.length && intl.every((flag) => flag === "bad"))) return "نامعتبر";
+  const watched = [flags.gold_18k, flags.xau_usd, fx.find((flag) => flag && flag !== "bad"), intl.find((flag) => flag && flag !== "bad")];
+  if (watched.some((flag) => flag === "degraded")) return "یک منبع";
+  if (watched.some(Boolean)) return "سالم";
+  return "نامشخص";
+}
+
+function statusHtml(row) {
+  if (!row || !row.ts) return chip("هنوز قیمتی نرسیده است");
+  const quality = coreQuality(row.quality);
+  const chips = [
+    chip(row.in_tehran_hours ? "نشست تهران باز است" : "نشست تهران بسته است", row.in_tehran_hours ? "ok" : ""),
+    chip(`نگهداری در ${bookPlace(row)}`),
+    chip(`کیفیت قیمت ${quality}`, quality === "نامعتبر" ? "bad" : quality === "سالم" ? "ok" : ""),
+  ];
+  if (row.half_life != null) chips.push(chip(`نیمه‌عمر ${fmt(row.half_life, 1)} کندل`));
+  if (row.killed) chips.push(chip("کلید قطع گرم فعال است", "bad"));
+  if (BASIS[row.basis]) chips.push(chip(BASIS[row.basis]));
+  return chips.join("");
+}
+
 function render(body) {
   const k = body.kpis || {};
   const banner = document.getElementById("banner");
@@ -191,6 +265,7 @@ function render(body) {
     banner.classList.add("hidden");
   }
   document.getElementById("clock").textContent = k.ts ? when(k.ts) : "هنوز قیمتی نرسیده است";
+  document.getElementById("status").innerHTML = statusHtml(k);
   document.getElementById("kpis").innerHTML = [
     tile("گرم خالص", fmt(k.pure_grams, 4)),
     tile("نقد، تومان", fmt(k.cash, 0)),
@@ -204,8 +279,11 @@ function render(body) {
   ].join("");
 
   const s = body.series || { ts: [] };
-  const labels = (s.ts || []).map((ts) => when(ts));
-  const scales = { x: axis(), y: axis() };
+  const first = Date.parse((s.ts || [])[0] || "");
+  const last = Date.parse((s.ts || []).at?.(-1) || (s.ts || [])[(s.ts || []).length - 1] || "");
+  const withTime = Number.isFinite(first) && Number.isFinite(last) && last - first < 36 * 3600 * 1000;
+  const labels = (s.ts || []).map((ts) => when(ts, withTime));
+  const scales = { x: axis("x"), y: axis("y") };
   chart("fair", {
     type: "line",
     data: {
@@ -216,7 +294,7 @@ function render(body) {
         line("منصفانه با تتر", s.fair_usdt, "#8eb4e8"),
       ],
     },
-    options: { plugins: { legend: legend() }, scales },
+    options: { plugins: { legend: legend(), tooltip: tip() }, interaction: { mode: "index", intersect: false }, scales },
   });
   chart("spread", {
     type: "line",
@@ -225,11 +303,11 @@ function render(body) {
       datasets: [
         line("شکاف", s.x, "#e6c36a"),
         line("میانگین", s.x_mean, "#a39880", { borderDash: [4, 4] }),
-        line("باند", s.x_upper, "#5c5344"),
-        line("باند", s.x_lower, "#5c5344"),
+        line("باند بالا", s.x_upper, "#5c5344"),
+        line("باند پایین", s.x_lower, "#5c5344"),
       ],
     },
-    options: { plugins: { legend: legend() }, scales },
+    options: { plugins: { legend: legend(), tooltip: tip() }, interaction: { mode: "index", intersect: false }, scales },
   });
   const marker = (s.actions || []).map((action, i) => (action === "BUY" || action === "SELL" ? s.pure_grams[i] : null));
   chart("grams", {
@@ -241,7 +319,7 @@ function render(body) {
         { label: "معامله", data: marker, borderColor: "#f3efe4", pointRadius: 4, showLine: false },
       ],
     },
-    options: { plugins: { legend: legend() }, scales },
+    options: { plugins: { legend: legend(), tooltip: tip() }, interaction: { mode: "index", intersect: false }, scales },
   });
 
   const signals = body.signals || [];
@@ -259,19 +337,35 @@ function render(body) {
   const providers = body.providers || [];
   document.getElementById("providers").innerHTML = providers.length
     ? `<table><tr><th>نام</th><th>وضعیت</th></tr>${providers
-        .map((row) => `<tr><td><bdi>${esc(row.name)}</bdi></td><td class="${esc(row.state)}">${esc(STATES[row.state] || row.state)}<br><span class="empty">${reasonHtml(row.detail || "")}</span></td></tr>`)
+        .map((row) => {
+          const lag = row.latency_ms == null ? "" : ` · ${fmt(row.latency_ms, 0)} میلی‌ثانیه`;
+          return `<tr><td>${esc(PROVIDERS[row.name] || row.name)}</td><td class="${esc(row.state)}">${esc(STATES[row.state] || row.state)}${lag}<br><span class="empty">${reasonHtml(row.detail || "")}</span></td></tr>`;
+        })
         .join("")}</table>`
     : '<p class="empty">هنوز هیچ منبعی گزارش نداده است.</p>';
 }
 
+let seen = "";
+
 async function refresh() {
-  const response = await fetch("/api/dashboard");
-  if (response.status === 429) {
-    document.getElementById("banner").textContent = "درخواست بیش از حد است. کمی بعد دوباره تلاش کنید.";
-    document.getElementById("banner").classList.remove("hidden");
-    return;
+  const banner = document.getElementById("banner");
+  try {
+    const response = await fetch("/api/dashboard");
+    if (response.status === 429) {
+      banner.textContent = "درخواست بیش از حد است. کمی بعد دوباره تلاش کنید.";
+      banner.classList.remove("hidden");
+      return;
+    }
+    if (!response.ok) throw new Error(String(response.status));
+    const body = await response.json();
+    const key = JSON.stringify(body);
+    if (key === seen) return;
+    seen = key;
+    render(body);
+  } catch (err) {
+    banner.textContent = "ارتباط با دفتر قطع شد. دوباره تلاش می‌شود.";
+    banner.classList.remove("hidden");
   }
-  render(await response.json());
 }
 
 refresh();

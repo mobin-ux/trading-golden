@@ -1,23 +1,50 @@
-"""FastAPI dashboard. Chart.js is vendored under /static."""
+"""FastAPI dashboard. Chart.js and the Persian font are vendored under /static."""
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 from fastapi import FastAPI, Request
-from fastapi.responses import HTMLResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
+from goldarb.score import opportunity_score
 from goldarb.storage.sqlite_repo import Repository
 
 WEB = Path(__file__).resolve().parent
 templates = Jinja2Templates(directory=str(WEB / "templates"))
 
 
-def create_app(repo: Repository) -> FastAPI:
-    app = FastAPI(title="goldarb")
+class _Window:
+    def __init__(self, per_minute: int) -> None:
+        self.per_minute = per_minute
+        self.hits: dict[str, list[float]] = {}
+
+    def allow(self, key: str) -> bool:
+        now = time.monotonic()
+        recent = [stamp for stamp in self.hits.get(key, []) if now - stamp < 60]
+        if len(recent) >= self.per_minute:
+            self.hits[key] = recent
+            return False
+        recent.append(now)
+        self.hits[key] = recent
+        return True
+
+
+def create_app(repo: Repository, rate_per_minute: int = 120) -> FastAPI:
+    app = FastAPI(title="گلدآرب")
+    limiter = _Window(rate_per_minute)
     app.mount("/static", StaticFiles(directory=str(WEB / "static")), name="static")
+
+    @app.middleware("http")
+    async def rate_limit(request: Request, call_next):
+        if request.url.path.startswith("/api"):
+            host = request.client.host if request.client else "local"
+            if not limiter.allow(host):
+                return JSONResponse({"error": "درخواست بیش از حد است. کمی بعد دوباره تلاش کنید."}, status_code=429)
+        return await call_next(request)
 
     @app.get("/", response_class=HTMLResponse)
     def index(request: Request):
@@ -37,8 +64,12 @@ def create_app(repo: Repository) -> FastAPI:
         ticks = repo.ticks(600)
         latest = ticks[-1] if ticks else None
         origin = latest.get("origin") if latest else None
+        score = None
+        if latest:
+            score = opportunity_score(latest.get("z"), latest.get("edge_bps"), latest.get("quality"))
         return {
             "origin": origin,
+            "score": score,
             "kpis": latest,
             "series": {
                 "ts": [row.get("ts") for row in ticks],

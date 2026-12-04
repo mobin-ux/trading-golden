@@ -142,6 +142,10 @@ def _edge(feat: Features, settings: Settings, source: str | None, target: str, b
 
 
 def _signal(action: str, legs: tuple[Leg, ...], feat: Features, obs: Observation, settings: Settings, edge: float, reasons: list[str], ts) -> Signal:
+    near = float(settings.strategy.get("near_miss_z", 0.75))
+    entry = float(settings.strategy["entry_z"])
+    if feat.z is not None and near <= abs(feat.z) < entry:
+        reasons.append(f"smaller discrepancy is visible (z={feat.z:.2f}) but it stays inside the entry band")
     if action in {"BUY", "SELL"}:
         reasons.append(
             "This is not a risk-free gap. Fees, the book, settlement, purity, and any futures or token basis can keep it open."

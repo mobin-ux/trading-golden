@@ -27,12 +27,12 @@ goldarb run                         # refresh every 60s, paper-trade, serve the 
 goldarb run --serve-only            # dashboard only
 goldarb download-history --out data/history
 goldarb backtest --history data/history --db data/goldarb.sqlite
-goldarb backtest --bars 240 --db data/goldarb.sqlite   # labelled synthetic path
-goldarb walkforward --bars 240
-goldarb report --out data/report.html
+goldarb backtest --synthetic --bars 240 --db data/goldarb.sqlite   # labelled generated path, not for production
+goldarb walkforward --synthetic --bars 240
+goldarb report --synthetic --out data/report.html
 ```
 
-The dashboard is at `http://127.0.0.1:8000`. Chart.js is vendored under `src/goldarb/web/static/`; the page does not call a CDN. A synthetic or historical book shows a banner so it is not mistaken for a live quote.
+The dashboard is at `http://127.0.0.1:8000` and is Persian, right to left, with Vazirmatn vendored next to Chart.js. Neither file is loaded from a CDN. A generated or historical book shows a banner so it is not mistaken for a live quote. `backtest`, `walkforward`, and `report` refuse to invent prices unless `--synthetic` is passed.
 
 `fetch-once` does not queue a fill. `run` fills the previous signal on the arrival book of the next refresh.
 

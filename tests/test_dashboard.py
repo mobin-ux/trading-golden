@@ -11,6 +11,8 @@ def test_dashboard_empty_state(tmp_path):
     client = TestClient(create_app(Repository(tmp_path / "empty.sqlite")))
     page = client.get("/")
     assert page.status_code == 200
+    assert 'lang="fa"' in page.text and 'dir="rtl"' in page.text
+    assert "گلدآرب" in page.text
     assert "/static/chart.umd.min.js" in page.text
     assert "cdn" not in page.text.lower()
     script = client.get("/static/chart.umd.min.js")
@@ -20,10 +22,20 @@ def test_dashboard_empty_state(tmp_path):
     assert icon.status_code == 200
     css = client.get("/static/style.css")
     assert "min-width: 0" in css.text
+    assert "/static/vazirmatn.woff2" in css.text
     body = client.get("/api/dashboard").json()
     assert body["kpis"] is None
     assert body["signals"] == []
     assert body["trades"] == []
+
+
+def test_api_rate_limit_answers_in_persian(tmp_path):
+    client = TestClient(create_app(Repository(tmp_path / "limited.sqlite"), rate_per_minute=2))
+    assert client.get("/api/health").status_code == 200
+    assert client.get("/api/health").status_code == 200
+    blocked = client.get("/api/health")
+    assert blocked.status_code == 429
+    assert "درخواست بیش از حد" in blocked.json()["error"]
 
 
 def test_dashboard_reads_a_seeded_book(settings, tmp_path):
@@ -38,4 +50,5 @@ def test_dashboard_reads_a_seeded_book(settings, tmp_path):
     assert body["series"]["x"]
     assert body["signals"]
     page = client.get("/")
-    assert "goldarb" in page.text
+    assert "گلدآرب" in page.text
+    assert body["score"] is None or isinstance(body["score"], float)

@@ -1,0 +1,154 @@
+app:
+  refresh_seconds: 60
+  db_path: data/goldarb.sqlite
+  host: 127.0.0.1
+  port: 8000
+  log_level: INFO
+
+capital:
+  cash_toman: 1000000
+  # Planning assumption for the gram cost of sitting in Toman. Not a forecast.
+  inflation_annual: 0.40
+
+market_hours:
+  timezone: Asia/Tehran
+  open: "11:00"
+  close: "18:00"
+  # Thursday and Friday are the Iranian weekend.
+  weekdays: [sat, sun, mon, tue, wed]
+
+strategy:
+  ou_window: 40
+  min_history: 30
+  entry_z: 1.25
+  margin_bps: 15
+  # Visible, not tradable. A smaller gap is reported, then still has to clear costs.
+  near_miss_z: 0.75
+  default_horizon_bars: 10
+  max_horizon_bars: 40
+  cooldown_bars: 3
+  vol_target: 0.02
+  ewma_lambda: 0.94
+  max_venue_weight: 0.85
+  max_gram_drawdown: 0.12
+  vr_q: 5
+  corr_window: 30
+  momentum_window: 5
+  leadlag_window: 30
+  vr_trend: 1.3
+
+costs:
+  nobitex_fee_bps: 35
+  domestic_fee_bps: 40
+  fixed_fee_toman: 0
+  half_spread_bps:
+    gold_18k: 30
+    paxg: 15
+    xaut: 15
+    usdt: 8
+  # Paper minimums. 1,000,000 Toman cannot buy a whole gram at ~26M Toman.
+  min_notional_toman: 10000
+  min_gram_18k: 0.0001
+  min_oz: 0.00001
+  enforce_exchange_minimums: false
+  exchange_min_oz: 0.001
+  exchange_min_gram_18k: 0.01
+
+validation:
+  mad_z: 3.5
+  instruments:
+    gold_18k: {min: 1000000, max: 200000000, warn_seconds: 21600, stale_seconds: 172800, jump_log: 0.20}
+    emami: {min: 10000000, max: 5000000000, warn_seconds: 86400, stale_seconds: 259200, jump_log: 0.25}
+    mesghal: {min: 5000000, max: 2000000000, warn_seconds: 86400, stale_seconds: 259200, jump_log: 0.25}
+    usd_free: {min: 50000, max: 2000000, warn_seconds: 43200, stale_seconds: 259200, jump_log: 0.20}
+    usdt: {min: 50000, max: 2000000, warn_seconds: 120, stale_seconds: 600, jump_log: 0.15}
+    paxg_toman: {min: 100000000, max: 20000000000, warn_seconds: 120, stale_seconds: 600, jump_log: 0.15}
+    xaut_toman: {min: 100000000, max: 20000000000, warn_seconds: 120, stale_seconds: 600, jump_log: 0.15}
+    paxg_usdt: {min: 1500, max: 8000, warn_seconds: 180, stale_seconds: 900, jump_log: 0.10}
+    xau_usd: {min: 1500, max: 8000, warn_seconds: 180, stale_seconds: 1800, jump_log: 0.10}
+
+providers:
+  tabangohar:
+    enabled: true
+    url: https://tabangohar.com/
+    # The page copies field c from this file into #gram18_price_now every 20s.
+    live_url: https://tabangohar.com/GheymatKhan/prices_in_table.html
+    proxy: null
+    timeout_seconds: 12
+    retries: 2
+  tgju:
+    enabled: true
+    url: https://call1.tgju.org/ajax.json
+    proxy: null
+    timeout_seconds: 12
+    retries: 3
+  brsapi:
+    enabled: true
+    url: https://Api.BrsApi.ir/Market/Gold_Currency.php
+    api_key_env: BRSAPI_KEY
+    proxy: null
+    timeout_seconds: 12
+    retries: 2
+  navasan:
+    enabled: true
+    url: https://api.navasan.tech/latest/
+    api_key_env: NAVASAN_KEY
+    unit: toman
+    proxy: null
+    timeout_seconds: 12
+    retries: 2
+  nobitex:
+    enabled: true
+    orderbook_url: https://apiv2.nobitex.ir/v3/orderbook/{symbol}
+    stats_url: https://apiv2.nobitex.ir/market/stats
+    proxy: null
+    timeout_seconds: 12
+    retries: 3
+  goldspot:
+    enabled: true
+    url: https://api.gold-api.com/price/XAU
+    proxy: null
+    timeout_seconds: 12
+    retries: 2
+  swissquote:
+    enabled: true
+    url: https://forex-data-feed.swissquote.com/public-quotes/bboquotes/instrument/XAU/USD
+    profile: prime
+    proxy: null
+    timeout_seconds: 12
+    retries: 3
+  binance:
+    enabled: true
+    url: https://data-api.binance.vision/api/v3/ticker/bookTicker?symbol=PAXGUSDT
+    proxy: null
+    timeout_seconds: 12
+    retries: 2
+  yahoo:
+    enabled: true
+    url: https://query1.finance.yahoo.com/v8/finance/chart/GC=F?interval=1m&range=1d
+    proxy: null
+    timeout_seconds: 12
+    retries: 2
+  goldapi:
+    enabled: true
+    url: https://www.goldapi.io/api/price/XAU/USD
+    api_key_env: GOLDAPI_KEY
+    proxy: null
+    timeout_seconds: 12
+    retries: 1
+  metalsdev:
+    enabled: true
+    url: https://api.metals.dev/v1/latest
+    api_key_env: METALS_DEV_KEY
+    proxy: null
+    timeout_seconds: 12
+    retries: 1
+
+http:
+  fail_threshold: 3
+  reset_seconds: 120
+
+history:
+  tgju_url: https://api.tgju.org/v1/market/indicator/summary-table-data/{symbol}
+  nobitex_udf: https://apiv2.nobitex.ir/market/udf/history
+  yahoo_chart: https://query1.finance.yahoo.com/v8/finance/chart/GC=F?interval=1d&range=5y

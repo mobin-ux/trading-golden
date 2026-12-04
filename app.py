@@ -5,12 +5,17 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
+
+from fastapi import FastAPI
+from fastapi.responses import HTMLResponse
 
 from goldarb.config import load_settings
 from goldarb.session import Session
 from goldarb.storage import open_repository
+from goldarb.storage.sqlite_repo import Repository
 from goldarb.web.app import create_app
 
 log = logging.getLogger("goldarb.hosted")
@@ -45,23 +50,92 @@ def _stale(session: Session) -> bool:
     return age >= session.settings.refresh_seconds
 
 
+class _Store:
+    """Open the book on the first request. Importing the app must not touch the network."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self._repo = None
+        self._session: Session | None = None
+        self._guard = threading.Lock()
+
+    def repo(self):
+        with self._guard:
+            if self._repo is None:
+                self._repo = _open_store(self.path)
+            return self._repo
+
+    def session(self, settings) -> Session:
+        with self._guard:
+            if self._repo is None:
+                self._repo = _open_store(self.path)
+            if self._session is None:
+                self._session = Session(settings, self._repo)
+            return self._session
+
+
+class _RepoProxy:
+    def __init__(self, store: _Store) -> None:
+        self._store = store
+
+    def __getattr__(self, name: str):
+        return getattr(self._store.repo(), name)
+
+
+def _open_store(path: Path):
+    try:
+        return open_repository(path)
+    except Exception as exc:
+        log.error("store unavailable (%s)", type(exc).__name__)
+    fallback = Path("/tmp/goldarb.sqlite")
+    if fallback != path:
+        try:
+            return Repository(fallback)
+        except Exception as exc:
+            log.error("temporary store unavailable (%s)", type(exc).__name__)
+    raise RuntimeError("no store")
+
+
+def _prefer_project_config() -> None:
+    folder = Path(__file__).resolve().parent / "config"
+    if (folder / "default.yaml").exists() and (folder / "symbols.yaml").exists():
+        os.environ.setdefault("GOLDARB_CONFIG_DIR", str(folder))
+
+
+def _maintenance_app() -> FastAPI:
+    page = FastAPI()
+
+    @page.api_route("/", methods=["GET", "HEAD"])
+    @page.api_route("/{path:path}", methods=["GET", "HEAD"])
+    def unavailable(path: str = ""):
+        return HTMLResponse("<!doctype html><title>گلدآرب</title><p>گلدآرب الان در دسترس نیست.</p>")
+
+    return page
+
+
 def build_app() -> object:
-    settings = load_settings()
-    session = Session(settings, open_repository(database_path()))
+    _prefer_project_config()
+    try:
+        settings = load_settings()
+    except Exception as exc:
+        log.error("settings unavailable (%s)", type(exc).__name__)
+        return _maintenance_app()
+    store = _Store(database_path())
     lock = asyncio.Lock()
 
     async def refresh() -> None:
         try:
+            session = store.session(settings)
             if not _stale(session):
                 return
             async with lock:
                 if not _stale(session):
                     return
-                await session.fetch_once()
+                await asyncio.wait_for(session.fetch_once(), timeout=8)
         except Exception as exc:
             log.error("live refresh failed (%s)", type(exc).__name__)
 
-    return create_app(session.repo, refresh=refresh)
+    return create_app(_RepoProxy(store), refresh=refresh)
 
 
 app = build_app()

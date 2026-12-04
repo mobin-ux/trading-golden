@@ -14,12 +14,17 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def config_dir() -> Path:
+    """Find YAML even when the process working directory is not the project."""
+    packaged = Path(__file__).resolve().parent / "config_files"
+    candidates: list[Path] = []
     env = os.environ.get("GOLDARB_CONFIG_DIR")
     if env:
-        return Path(env)
-    cwd = Path.cwd() / "config"
-    packaged = ROOT / "config"
-    return cwd if (cwd / "default.yaml").exists() else packaged
+        candidates.append(Path(env))
+    candidates.extend((Path.cwd() / "config", ROOT / "config", packaged))
+    for folder in candidates:
+        if (folder / "default.yaml").exists() and (folder / "symbols.yaml").exists():
+            return folder
+    return packaged
 
 
 @dataclass(frozen=True)

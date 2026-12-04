@@ -30,7 +30,7 @@ goldarb = "goldarb.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-goldarb = ["web/static/*", "web/templates/*"]
+goldarb = ["web/static/*", "web/templates/*", "config_files/*.yaml", "migrations/*.sql"]
 
 [tool.vercel]
 entrypoint = "app:app"

@@ -19,7 +19,7 @@ function reasonHtml(text) {
 }
 
 function num(value) {
-  const text = String(value ?? "").trim();
+  const text = String(value ?? "").trim().replace(/,/g, "");
   if (/^-?\d+(\.\d+)?$/.test(text)) {
     const places = text.includes(".") ? text.split(".")[1].length : 0;
     return isolate(Number(text).toLocaleString("fa-IR", {
@@ -33,6 +33,16 @@ function num(value) {
 function fmt(value, digits = 0) {
   if (value === null || value === undefined || Number.isNaN(Number(value))) return "—";
   return isolate(Number(value).toLocaleString("fa-IR", { maximumFractionDigits: digits }));
+}
+
+function fmtAxis(value) {
+  const rounded = Math.round(Number(value) * 1e6) / 1e6;
+  if (!Number.isFinite(rounded)) return "—";
+  const digits = Math.abs(rounded) >= 1000 || Number.isInteger(rounded) ? 0 : 6;
+  return isolate(rounded.toLocaleString("fa-IR", {
+    maximumFractionDigits: digits,
+    minimumFractionDigits: 0,
+  }));
 }
 
 function gregorianToJalali(gy, gm, gd) {
@@ -140,6 +150,9 @@ function axis() {
       maxTicksLimit: 6,
       font: { family: "Vazirmatn" },
       callback(value) {
+        if ((this.type === "linear" || this.type === "logarithmic") && typeof value === "number") {
+          return fmtAxis(value);
+        }
         const label = this.getLabelForValue ? this.getLabelForValue(value) : value;
         const text = String(label);
         if (/^-?\d/.test(text)) return num(text);

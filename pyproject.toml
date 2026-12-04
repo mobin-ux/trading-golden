@@ -31,7 +31,7 @@ where = ["src"]
 goldarb = ["web/static/*", "web/templates/*"]
 
 [tool.vercel]
-entrypoint = "app.py"
+entrypoint = "app:app"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

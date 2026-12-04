@@ -16,7 +16,7 @@ def test_hosted_entrypoint_is_the_fastapi_app():
 
     assert isinstance(app, FastAPI)
     text = Path(__file__).parents[1].joinpath("pyproject.toml").read_text(encoding="utf-8")
-    assert 'entrypoint = "app.py"' in text
+    assert 'entrypoint = "app:app"' in text
 
 
 def test_refresh_runs_for_pages_and_not_for_static_files(tmp_path):

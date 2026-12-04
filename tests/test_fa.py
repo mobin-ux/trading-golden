@@ -23,3 +23,19 @@ def test_opportunity_score_uses_only_observed_inputs():
     assert visible is not None and tradable is not None
     assert tradable > visible
     assert 0 <= tradable <= 100
+    # An unused coin or the spare token being missing must not wipe a live spread.
+    partial = {
+        "gold_18k": "good",
+        "usd_free": "good",
+        "xau_usd": "degraded",
+        "paxg_toman": "good",
+        "xaut_toman": "bad",
+        "emami": "bad",
+        "mesghal": "bad",
+    }
+    kept = opportunity_score(1.5, 20, partial)
+    assert kept is not None and kept > 0
+    clean = opportunity_score(1.5, 20, {"gold_18k": "good", "xau_usd": "good", "paxg_toman": "good"})
+    assert clean is not None and kept < clean
+    assert opportunity_score(1.5, 20, {"gold_18k": "good", "paxg_toman": "bad", "xaut_toman": "bad"}) == 0.0
+    assert opportunity_score(1.5, 20, {"usd_free": "bad", "usdt": "good", "paxg_toman": "good"}) > 0

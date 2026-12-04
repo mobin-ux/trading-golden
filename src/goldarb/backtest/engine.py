@@ -20,6 +20,7 @@ class BacktestResult:
     cash_path: list[float]
     gram_wealth_path: list[float]
     features: list[Features]
+    positions: list[dict]
     portfolio: Portfolio
     origin: str
     bars: list[Bar] = field(default_factory=list)
@@ -39,6 +40,7 @@ def run_backtest(bars: list[Bar], settings: Settings, *, reset_index: int | None
     grams: list[float] = []
     cash: list[float] = []
     wealth: list[float] = []
+    positions: list[dict] = []
     cooldown = int(settings.strategy["cooldown_bars"])
     for i, obs in enumerate(observations):
         if reset_index is not None and i == reset_index:
@@ -58,6 +60,9 @@ def run_backtest(bars: list[Bar], settings: Settings, *, reset_index: int | None
         grams.append(portfolio.pure_grams())
         cash.append(portfolio.cash_toman)
         wealth.append(gram_wealth(portfolio.cash_toman, portfolio.pure_grams(), price))
+        positions.append(
+            {"grams_18k": portfolio.grams_18k, "paxg_oz": portfolio.paxg_oz, "xaut_oz": portfolio.xaut_oz}
+        )
     start = max(0, record_from)
     return BacktestResult(
         signals=signals[start:],
@@ -66,6 +71,7 @@ def run_backtest(bars: list[Bar], settings: Settings, *, reset_index: int | None
         cash_path=cash[start:],
         gram_wealth_path=wealth[start:],
         features=frame[start:],
+        positions=positions[start:],
         portfolio=portfolio,
         origin=bars[0].origin if bars else "history",
         bars=bars[start:],
@@ -86,6 +92,7 @@ def run_benchmark(bars: list[Bar], settings: Settings, venue: str, *, record_fro
     grams: list[float] = []
     cash: list[float] = []
     wealth: list[float] = []
+    positions: list[dict] = []
     fraction = float(settings.strategy["max_venue_weight"])
     for i, obs in enumerate(observations):
         if record_from and i == record_from:
@@ -106,6 +113,9 @@ def run_benchmark(bars: list[Bar], settings: Settings, venue: str, *, record_fro
         grams.append(portfolio.pure_grams())
         cash.append(portfolio.cash_toman)
         wealth.append(gram_wealth(portfolio.cash_toman, portfolio.pure_grams(), price))
+        positions.append(
+            {"grams_18k": portfolio.grams_18k, "paxg_oz": portfolio.paxg_oz, "xaut_oz": portfolio.xaut_oz}
+        )
     start = max(0, record_from)
     return BacktestResult(
         signals=signals[start:],
@@ -114,6 +124,7 @@ def run_benchmark(bars: list[Bar], settings: Settings, venue: str, *, record_fro
         cash_path=cash[start:],
         gram_wealth_path=wealth[start:],
         features=frame[start:],
+        positions=positions[start:],
         portfolio=portfolio,
         origin=bars[0].origin if bars else "history",
         bars=bars[start:],

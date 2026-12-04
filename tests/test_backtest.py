@@ -116,8 +116,9 @@ def test_synthetic_report_is_labelled(settings, tmp_path):
     path = tmp_path / "report.html"
     render_report(result, {}, trials=1, path=path, title="goldarb")
     text = path.read_text(encoding="utf-8")
-    assert "SYNTHETIC" in text
-    assert "cdn" not in text.lower()
+    assert "داده ساختگی" in text
+    assert 'dir="rtl"' in text
+    assert "https://" not in text and "http://" not in text
     assert "<svg" in text
 
 

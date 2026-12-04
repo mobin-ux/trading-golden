@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import sys
 from dataclasses import replace
 from pathlib import Path
 
@@ -38,7 +39,13 @@ def _settings(db: str | None) -> Settings:
 def _bars(args, settings: Settings):
     if getattr(args, "history", None):
         return align_history(Path(args.history))
-    return generate_synthetic(n=args.bars, seed=args.seed)
+    if getattr(args, "synthetic", False):
+        return generate_synthetic(n=args.bars, seed=args.seed)
+    print(
+        "داده ساختگی در مسیر عملیاتی ساخته نمی‌شود. تاریخچه واقعی را با download-history بگیرید، یا عمداً --synthetic بدهید.",
+        file=sys.stderr,
+    )
+    return None
 
 
 def _print_backtest(result, settings: Settings, trials: int) -> None:
@@ -129,6 +136,8 @@ def cmd_backtest(args) -> int:
     settings = _settings(args.db)
     configure_logging(settings.log_level)
     bars = _bars(args, settings)
+    if not bars:
+        return 2
     result = run_backtest(bars, settings)
     _print_backtest(result, settings, trials=1)
     if args.db:
@@ -140,6 +149,8 @@ def cmd_backtest(args) -> int:
 def cmd_walkforward(args) -> int:
     settings = _settings(None)
     bars = _bars(args, settings)
+    if not bars:
+        return 2
     report = walk_forward(bars, settings, train=args.train, test=args.test)
     print(f"folds {len(report.folds)}  trials per fold {report.trials}")
     print(f"out-of-sample gram-wealth sharpe {report.sharpe}")
@@ -178,6 +189,8 @@ def cmd_download(args) -> int:
 def cmd_report(args) -> int:
     settings = _settings(None)
     bars = _bars(args, settings)
+    if not bars:
+        return 2
     result = run_backtest(bars, settings)
     benchmarks = {
         "domestic 18k": run_benchmark(bars, settings, "gold_18k"),
@@ -206,6 +219,7 @@ def build_parser() -> argparse.ArgumentParser:
     backtest.add_argument("--bars", type=int, default=240)
     backtest.add_argument("--seed", type=int, default=7)
     backtest.add_argument("--db", default=None, help="Persist the path so the dashboard can show it.")
+    backtest.add_argument("--synthetic", action="store_true", help="Labelled generated path. Not for production.")
     backtest.set_defaults(func=cmd_backtest)
 
     walk = sub.add_parser("walkforward", help="Walk-forward selection. Prints the test windows only.")
@@ -214,6 +228,7 @@ def build_parser() -> argparse.ArgumentParser:
     walk.add_argument("--seed", type=int, default=7)
     walk.add_argument("--train", type=int, default=120)
     walk.add_argument("--test", type=int, default=40)
+    walk.add_argument("--synthetic", action="store_true", help="Labelled generated path. Not for production.")
     walk.set_defaults(func=cmd_walkforward)
 
     download = sub.add_parser("download-history", help="Download tgju, Nobitex, and Yahoo daily history.")
@@ -225,6 +240,7 @@ def build_parser() -> argparse.ArgumentParser:
     report.add_argument("--bars", type=int, default=240)
     report.add_argument("--seed", type=int, default=7)
     report.add_argument("--out", default="data/report.html")
+    report.add_argument("--synthetic", action="store_true", help="Labelled generated path. Not for production.")
     report.set_defaults(func=cmd_report)
     return parser
 

@@ -22,6 +22,8 @@ strategy:
   min_history: 30
   entry_z: 1.25
   margin_bps: 15
+  # Visible, not tradable. A smaller gap is reported, then still has to clear costs.
+  near_miss_z: 0.75
   default_horizon_bars: 10
   max_horizon_bars: 40
   cooldown_bars: 3

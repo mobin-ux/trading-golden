@@ -9,6 +9,53 @@ from goldarb.storage.sqlite_repo import Repository
 from goldarb.web.app import create_app
 
 
+def test_settings_load_from_the_package_when_the_project_tree_is_absent(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("goldarb.config.ROOT", tmp_path)
+    monkeypatch.delenv("GOLDARB_CONFIG_DIR", raising=False)
+    from goldarb.config import load_settings
+
+    settings = load_settings()
+    assert settings.refresh_seconds > 0
+
+
+def test_packaged_files_match_the_project_copies():
+    package = Path(__file__).parents[1] / "src" / "goldarb"
+    root = Path(__file__).parents[1]
+    for name in ("default.yaml", "symbols.yaml"):
+        assert (package / "config_files" / name).read_bytes() == (root / "config" / name).read_bytes()
+    assert (package / "migrations" / "001_goldarb.sql").read_bytes() == (root / "migrations" / "001_goldarb.sql").read_bytes()
+
+
+def test_startup_does_not_open_postgres_and_the_page_still_loads(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("goldarb.config.ROOT", tmp_path)
+    monkeypatch.delenv("GOLDARB_CONFIG_DIR", raising=False)
+    monkeypatch.setenv("DATABASE_URL", "postgresql://goldarb:goldarb@127.0.0.1:1/goldarb")
+    monkeypatch.setenv("GOLDARB_DB", str(tmp_path / "hosted.sqlite"))
+    opened: list[str] = []
+
+    def refuse(dsn: str):
+        opened.append(dsn)
+        raise OSError("postgres is down")
+
+    async def no_fetch(self):
+        return {}
+
+    monkeypatch.setattr("goldarb.storage.postgres_repo.connect", refuse)
+    monkeypatch.setattr("goldarb.session.Session.fetch_once", no_fetch)
+    from app import build_app
+
+    client = TestClient(build_app())
+    assert opened == []
+    assert client.get("/favicon.ico").status_code == 200
+    assert opened == []
+    page = client.get("/")
+    assert page.status_code == 200
+    assert "گلدآرب" in page.text
+    assert client.get("/nope").status_code == 404
+
+
 def test_hosted_entrypoint_is_the_fastapi_app():
     from fastapi import FastAPI
 

@@ -1,0 +1,45 @@
+# Provider field → canonical instrument. Units are what the endpoint sends, not what we store.
+# IRR-family quotes are converted to Toman at parse time. USD quotes stay in USD.
+
+tgju:
+  geram18: {instrument: gold_18k, unit: rial, role: last}
+  tgju_gold_irg18: {instrument: gold_18k, unit: rial, role: ask}
+  tgju_gold_irg18_buy: {instrument: gold_18k, unit: rial, role: bid}
+  mesghal: {instrument: mesghal, unit: rial, role: last}
+  sekee: {instrument: emami, unit: rial, role: last}
+  price_dollar_rl: {instrument: usd_free, unit: rial, role: last}
+  ons: {instrument: xau_usd, unit: usd, role: last}
+
+brsapi:
+  IR_GOLD_18K: gold_18k
+  IR_GOLD_MELTED: mesghal
+  IR_COIN_EMAMI: emami
+  USD: usd_free
+
+navasan:
+  18ayar: gold_18k
+  sekkeh: emami
+  abshodeh: mesghal
+  usd_sell: usd_free
+
+nobitex_orderbook:
+  USDTIRT: {instrument: usdt, unit: rial}
+  PAXGIRT: {instrument: paxg_toman, unit: rial}
+  XAUTIRT: {instrument: xaut_toman, unit: rial}
+  PAXGUSDT: {instrument: paxg_usdt, unit: usd}
+
+nobitex_stats:
+  usdt-rls: {instrument: usdt, unit: rial}
+  paxg-rls: {instrument: paxg_toman, unit: rial}
+  xaut-rls: {instrument: xaut_toman, unit: rial}
+  paxg-usdt: {instrument: paxg_usdt, unit: usd}
+
+# Verified live on 2026-12-04: v3 orderbooks are Rial, UDF history is Toman.
+nobitex_udf_unit: toman
+
+tgju_history:
+  geram18: {instrument: gold_18k, unit: rial}
+  mesghal: {instrument: mesghal, unit: rial}
+  sekee: {instrument: emami, unit: rial}
+  price_dollar_rl: {instrument: usd_free, unit: rial}
+  ons: {instrument: xau_usd, unit: usd}

@@ -25,6 +25,7 @@ def migration_files() -> list[Path]:
         Path.cwd() / "migrations",
         Path(__file__).resolve().parents[3] / "migrations",
         ROOT / "migrations",
+        Path(__file__).resolve().parent.parent / "migrations",
     ]
     for folder in candidates:
         files = sorted(folder.glob("*.sql")) if folder.is_dir() else []
@@ -43,7 +44,7 @@ def connect(dsn: str):
         autocommit=True,
         row_factory=dict_row,
         prepare_threshold=None,
-        connect_timeout=5,
+        connect_timeout=2,
     )
 
 

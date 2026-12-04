@@ -32,7 +32,7 @@ goldarb walkforward --synthetic --bars 240
 goldarb report --synthetic --out data/report.html
 ```
 
-The dashboard is at `http://127.0.0.1:8000` and is Persian, right to left, with Vazirmatn vendored next to Chart.js. Neither file is loaded from a CDN. A generated or historical book shows a banner so it is not mistaken for a live quote. `backtest`, `walkforward`, and `report` refuse to invent prices unless `--synthetic` is passed.
+The dashboard is at `http://127.0.0.1:8000` and is Persian, right to left, with Vazirmatn vendored next to Chart.js. Neither file is loaded from a CDN. It shows where the metal sits, whether the Tehran session is open, and the quality of the quotes that form the spread. A missing Emami print or the unused token does not zero that score. A generated or historical book shows a banner so it is not mistaken for a live quote. `backtest`, `walkforward`, and `report` refuse to invent prices unless `--synthetic` is passed.
 
 `fetch-once` does not queue a fill. `run` fills the previous signal on the arrival book of the next refresh.
 

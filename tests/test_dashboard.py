@@ -1,3 +1,5 @@
+from pathlib import Path
+
 from fastapi.testclient import TestClient
 
 from goldarb.backtest.engine import run_backtest
@@ -5,6 +7,29 @@ from goldarb.backtest.synthetic import generate_synthetic
 from goldarb.session import persist_backtest
 from goldarb.storage.sqlite_repo import Repository
 from goldarb.web.app import create_app
+
+
+def test_hosted_entrypoint_is_the_fastapi_app():
+    from fastapi import FastAPI
+
+    from app import app
+
+    assert isinstance(app, FastAPI)
+    text = Path(__file__).parents[1].joinpath("pyproject.toml").read_text(encoding="utf-8")
+    assert 'entrypoint = "app.py"' in text
+
+
+def test_refresh_runs_for_pages_and_not_for_static_files(tmp_path):
+    calls = {"n": 0}
+
+    async def refresh():
+        calls["n"] += 1
+
+    client = TestClient(create_app(Repository(tmp_path / "refresh.sqlite"), refresh=refresh))
+    assert client.get("/").status_code == 200
+    assert client.get("/api/health").status_code == 200
+    assert client.get("/static/style.css").status_code == 200
+    assert calls["n"] == 2
 
 
 def test_dashboard_empty_state(tmp_path):

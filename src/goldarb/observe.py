@@ -80,6 +80,40 @@ def bar_observation(bar: Bar, settings: Settings) -> Observation:
     )
 
 
+def observation_from_payload(row: dict) -> Observation:
+    """Rebuild a feature input from a stored tick. Bids are not required for the spread."""
+    from datetime import timezone
+
+    stamp = datetime.fromisoformat(str(row["ts"]))
+    if stamp.tzinfo is None:
+        stamp = stamp.replace(tzinfo=timezone.utc)
+    quote_ts = row.get("xau_quote_ts")
+    parsed = None
+    if quote_ts:
+        parsed = datetime.fromisoformat(str(quote_ts))
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+    sources = tuple(part.strip() for part in str(row.get("xau_source") or "").split(",") if part.strip())
+    quality = row.get("quality") if isinstance(row.get("quality"), dict) else {}
+    return Observation(
+        ts=stamp,
+        gold_18k=row.get("gold_18k"),
+        usd_free=row.get("usd_free"),
+        usdt=row.get("usdt"),
+        xau_usd=row.get("xau_usd"),
+        paxg_toman=row.get("paxg_toman"),
+        xaut_toman=row.get("xaut_toman"),
+        emami=row.get("emami"),
+        paxg_usdt=row.get("paxg_usdt"),
+        quality=quality,
+        in_tehran_hours=bool(row.get("in_tehran_hours")),
+        synthetic=bool(row.get("synthetic")),
+        basis=row.get("basis"),
+        xau_sources=sources,
+        xau_quote_ts=parsed,
+    )
+
+
 def _mid(state: InstrumentState | None) -> float | None:
     if state is None or state.quality == "bad" or state.mid is None:
         return None
@@ -129,4 +163,6 @@ def observation_from_states(states: dict[str, InstrumentState], ts: datetime, se
         ),
         basis=None if xau is None else xau.basis,
         bar_seconds=int(settings.refresh_seconds),
+        xau_sources=() if xau is None else xau.sources,
+        xau_quote_ts=None if xau is None else xau.ts,
     )

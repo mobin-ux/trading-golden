@@ -4,7 +4,7 @@ Paper monitor for Iranian and international gold. It prints BUY, SELL, HOLD, and
 
 ## What it watches
 
-Domestic 18k gram, Emami, mesghal, and the free-market dollar come from TGJU. Taban Gohar adds another 18k gram print: the live value its page writes into `#gram18_price_now`. BrsApi and Navasan are optional keyed fallbacks. Tradeable legs come from the Nobitex public books for PAXGIRT, XAUTIRT, and PAXGUSDT. USDTIRT's order book is often blocked, so the USDT price falls back to Nobitex market stats. XAU/USD prefers the Swissquote public BBO, then a PAXG proxy, then Yahoo gold futures (flagged as a basis), then the TGJU ons print.
+Domestic 18k gram, Emami, mesghal, and the free-market dollar come from TGJU. Taban Gohar adds another 18k gram print: the live value its page writes into `#gram18_price_now`. BrsApi and Navasan are optional keyed fallbacks. Tradeable legs come from the Nobitex public books for PAXGIRT, XAUTIRT, and PAXGUSDT. USDTIRT's order book is often blocked, so the USDT price falls back to Nobitex market stats. XAU/USD is the spot metal: Swissquote's public quote first, then the public gold-api.com spot print when it agrees, with GoldAPI and Metals.dev when their keys are set. A token price is never copied into the spot. Yahoo gold futures is shown only when every spot source is missing, and it is labelled as futures so it does not open a new trade.
 
 Rial quotes are stored as Toman (Rial / 10). Dollar quotes stay in dollars. One troy ounce is 31.1034768 g, 18k is 0.750 fine, and an 18k gram is a mesghal divided by 4.3318.
 
@@ -32,7 +32,7 @@ goldarb walkforward --synthetic --bars 240
 goldarb report --synthetic --out data/report.html
 ```
 
-The dashboard is at `http://127.0.0.1:8000` and is Persian, right to left, with Vazirmatn vendored next to Chart.js. It shows the 18k gram, the toman USDT rate, spot gold in dollars, the Nobitex token price in USDT, and a capital split that sums to the whole book. Neither file is loaded from a CDN. It shows where the metal sits, whether the Tehran session is open, and the quality of the quotes that form the spread. A missing Emami print or the unused token does not zero that score. A generated or historical book shows a banner so it is not mistaken for a live quote. `backtest`, `walkforward`, and `report` refuse to invent prices unless `--synthetic` is passed.
+Live ticks, signals, trades, and provider status are stored outside the application files. When the host sets `DATABASE_URL`, that Postgres database is used and deploys only add tables. Otherwise the file at `data/goldarb.sqlite` is used. Snapshots sit in a `backups` table, old snapshots are pruned, and a restore inserts missing rows without deleting newer ones. The dashboard is at `http://127.0.0.1:8000` and is Persian, right to left, with Vazirmatn vendored next to Chart.js. It shows the 18k gram, the toman USDT rate, spot gold in dollars, the Nobitex token price in USDT, and a capital split that sums to the whole book. Neither file is loaded from a CDN. It shows where the metal sits, whether the Tehran session is open, and the quality of the quotes that form the spread. A missing Emami print or the unused token does not zero that score. A generated or historical book shows a banner so it is not mistaken for a live quote. `backtest`, `walkforward`, and `report` refuse to invent prices unless `--synthetic` is passed.
 
 `fetch-once` does not queue a fill. `run` fills the previous signal on the arrival book of the next refresh.
 

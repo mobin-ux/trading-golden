@@ -6,6 +6,7 @@ Rial quotes never reach this layer; parsers already converted them to Toman.
 
 from __future__ import annotations
 
+import math
 from datetime import datetime, timezone
 
 from goldarb.config import Settings
@@ -15,11 +16,10 @@ from goldarb.units import eighteen_k_from_mesghal
 
 
 XAU_TIERS = (
-    ("spot", {"swissquote", "goldapi", "metalsdev"}),
-    ("proxy", {"binance", "nobitex"}),
+    ("spot", {"swissquote", "goldspot", "goldapi", "metalsdev"}),
     ("futures", {"yahoo"}),
-    ("last", {"tgju"}),
 )
+SPOT_PRIORITY = ("swissquote", "goldspot", "goldapi", "metalsdev")
 
 
 class MarketBook:
@@ -35,7 +35,7 @@ class MarketBook:
         states: dict[str, InstrumentState] = {}
         for instrument, rule in self.settings.rules.items():
             if instrument == "xau_usd":
-                states[instrument] = self._xau(grouped.get("xau_usd", []) + self._paxg_as_xau(grouped), rule, asof)
+                states[instrument] = self._xau(grouped.get("xau_usd", []), rule, asof)
                 continue
             if instrument == "gold_18k":
                 states[instrument] = self._gold(grouped, rule, asof)
@@ -55,23 +55,29 @@ class MarketBook:
                 self.previous[instrument] = state.mid
         return states
 
-    def _paxg_as_xau(self, grouped: dict[str, list[RawQuote]]) -> list[RawQuote]:
-        proxies = []
-        for quote in grouped.get("paxg_usdt", []):
-            if quote.source in {"binance", "nobitex"} and quote.mid is not None:
-                proxies.append(
-                    RawQuote(
-                        instrument="xau_usd",
-                        source=quote.source,
-                        currency="USD",
-                        ts=quote.ts,
-                        bid=quote.bid,
-                        ask=quote.ask,
-                        last=quote.last or quote.mid,
-                        basis="paxg_proxy",
-                    )
-                )
-        return proxies
+    def _agree(self, quotes: list[RawQuote], rule) -> tuple[list[RawQuote], list[str]]:
+        """Keep the best spot print, plus any other spot print that agrees with it."""
+        primary = None
+        for name in SPOT_PRIORITY:
+            for quote in quotes:
+                if quote.source == name and quote.mid:
+                    primary = quote
+                    break
+            if primary is not None:
+                break
+        if primary is None or primary.mid is None:
+            return quotes, []
+        kept: list[RawQuote] = []
+        notes: list[str] = []
+        for quote in quotes:
+            if quote.source == primary.source:
+                kept.append(quote)
+                continue
+            if quote.mid and abs(math.log(quote.mid / primary.mid)) <= rule.jump_log:
+                kept.append(quote)
+            else:
+                notes.append(f"{quote.source} disagrees with {primary.source}")
+        return kept or [primary], notes
 
     def _xau(self, quotes: list[RawQuote], rule, asof: datetime) -> InstrumentState:
         chosen: list[RawQuote] = []
@@ -86,6 +92,9 @@ class MarketBook:
                 mad_z=self.settings.mad_z,
             )
             notes.extend(tier_notes)
+            if fresh and _name == "spot":
+                fresh, extra = self._agree(fresh, rule)
+                notes.extend(extra)
             if fresh:
                 chosen = fresh
                 if _name != "spot":

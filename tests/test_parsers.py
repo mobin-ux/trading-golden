@@ -5,7 +5,7 @@ from goldarb.parsers.brsapi import parse_brsapi
 from goldarb.parsers.navasan import parse_navasan
 from goldarb.parsers.nobitex import parse_nobitex_orderbook, parse_nobitex_stats, parse_nobitex_udf
 from goldarb.parsers.tgju import parse_tgju, parse_tgju_history
-from goldarb.parsers.xau import parse_binance_bookticker, parse_goldapi, parse_metalsdev, parse_swissquote, parse_yahoo_chart
+from goldarb.parsers.xau import parse_binance_bookticker, parse_goldapi, parse_goldspot, parse_metalsdev, parse_swissquote, parse_yahoo_chart
 from tests.conftest import load_fixture
 
 ASOF = datetime(2026, 12, 4, tzinfo=timezone.utc)
@@ -82,3 +82,10 @@ def test_xau_parsers_keep_usd():
     metal = parse_metalsdev(load_fixture("metalsdev.json"))
     assert gold is not None and gold.currency == "USD"
     assert metal is not None and metal.currency == "USD"
+    spot = parse_goldspot({"symbol": "XAU", "price": 3787.02, "updatedAt": "2026-12-04T20:59:45Z"})
+    assert spot is not None
+    assert spot.instrument == "xau_usd"
+    assert spot.source == "goldspot"
+    assert spot.basis is None
+    assert spot.last == 3787.02
+    assert parse_goldspot({"symbol": "PAXG", "price": 3700}) is None

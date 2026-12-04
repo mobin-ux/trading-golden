@@ -35,7 +35,7 @@ header {
   gap: 8px 16px;
   padding: 28px 0 12px;
 }
-h1 { margin: 0; font-size: 40px; letter-spacing: -0.04em; font-weight: 560; }
+h1 { margin: 0; font-size: 40px; letter-spacing: 0; font-weight: 560; }
 h2 { margin: 0 0 12px; font-size: 16px; font-weight: 560; }
 .eyebrow, .clock, footer { color: var(--muted); }
 .eyebrow { margin: 0 0 4px; font-size: 12px; white-space: nowrap; }
@@ -69,7 +69,8 @@ h2 { margin: 0 0 12px; font-size: 16px; font-weight: 560; }
   gap: 12px;
   margin: 8px auto 16px;
 }
-.quotes { grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
+.quotes { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }
+.quotes .kpi strong { font-size: 18px; overflow-wrap: anywhere; }
 .alloc { margin-bottom: 16px; }
 .alloc-bar { display: flex; height: 12px; border-radius: 999px; overflow: hidden; margin: 8px 0 14px; background: #2c281f; }
 .alloc-bar i { display: block; height: 100%; }
@@ -88,8 +89,9 @@ h2 { margin: 0 0 12px; font-size: 16px; font-weight: 560; }
   border-radius: 14px;
   padding: 14px 16px;
 }
-.kpi span { display: block; color: var(--muted); font-size: 12px; }
+.kpi span, .kpi em { display: block; color: var(--muted); font-size: 12px; font-style: normal; }
 .kpi strong { display: block; margin-top: 6px; font-size: 22px; font-variant-numeric: tabular-nums; }
+.kpi em { margin-top: 4px; line-height: 1.5; }
 .charts, .tables { display: grid; gap: 12px; margin-bottom: 16px; }
 .charts { grid-template-columns: 1fr 1fr; }
 .tables { grid-template-columns: 1.2fr 1fr 0.8fr; align-items: start; }

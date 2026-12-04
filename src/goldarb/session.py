@@ -10,7 +10,7 @@ from goldarb.config import Settings
 from goldarb.execution.paper import execute
 from goldarb.market.book import MarketBook
 from goldarb.models import Fill, Observation, Portfolio, Signal
-from goldarb.observe import bar_observation, observation_from_states
+from goldarb.observe import bar_observation, observation_from_payload, observation_from_states
 from goldarb.providers.hub import ProviderHub
 from goldarb.storage.sqlite_repo import Repository
 from goldarb.strategy.allocate import allocate
@@ -62,6 +62,9 @@ def payload_from(obs: Observation, feat, portfolio: Portfolio, signal: Signal, o
         "synthetic": obs.synthetic,
         "in_tehran_hours": obs.in_tehran_hours,
         "basis": obs.basis,
+        "xau_source": ", ".join(obs.xau_sources),
+        "xau_quote_ts": None if obs.xau_quote_ts is None else obs.xau_quote_ts.isoformat(),
+        "xau_freshness": _freshness(obs, settings),
         "ewma_vol": feat.ewma_vol,
         "variance_ratio": feat.variance_ratio,
         "lead_lag_beta": feat.lead_lag_beta,
@@ -70,6 +73,20 @@ def payload_from(obs: Observation, feat, portfolio: Portfolio, signal: Signal, o
     if settings is not None:
         body["allocation"] = allocate(obs, feat, portfolio, signal, settings)
     return body
+
+
+def _freshness(obs: Observation, settings: Settings | None) -> str:
+    if obs.xau_usd is None or obs.xau_quote_ts is None:
+        return "missing"
+    if settings is None:
+        return "fresh"
+    age = (obs.ts - obs.xau_quote_ts).total_seconds()
+    rule = settings.rules["xau_usd"]
+    if age > rule.stale_seconds:
+        return "stale"
+    if age > rule.warn_seconds:
+        return "delayed"
+    return "fresh"
 
 
 class Session:
@@ -82,6 +99,34 @@ class Session:
         self.history: list[Observation] = []
         self.pending: Signal | None = None
         self.index = 0
+        self._restore()
+
+    def _cap(self) -> int:
+        window = max(int(self.settings.strategy["ou_window"]), int(self.settings.strategy["min_history"]))
+        return max(120, min(400, window * 4))
+
+    def _remember(self, obs: Observation) -> None:
+        self.history.append(obs)
+        cap = self._cap()
+        if len(self.history) > cap:
+            self.history = self.history[-cap:]
+
+    def _restore(self) -> None:
+        rows = self.repo.ticks(self._cap())
+        self.history = [observation_from_payload(row) for row in rows]
+        self.index = self.repo.count_ticks()
+        if not rows:
+            return
+        last = rows[-1]
+        cash = last.get("cash")
+        self.portfolio = Portfolio(
+            cash_toman=float(self.settings.cash_toman if cash is None else cash),
+            grams_18k=float(last.get("grams_18k") or 0),
+            paxg_oz=float(last.get("paxg_oz") or 0),
+            xaut_oz=float(last.get("xaut_oz") or 0),
+            killed=bool(last.get("killed")),
+        )
+        self.portfolio.peak_pure_grams = self.portfolio.pure_grams()
 
     async def fetch_once(self) -> dict:
         quotes, health = await self.hub.fetch_all()
@@ -90,11 +135,12 @@ class Session:
         asof = datetime.now(timezone.utc)
         states = self.book.build(quotes, asof)
         obs = observation_from_states(states, asof, self.settings)
-        self.history.append(obs)
+        self._remember(obs)
         feat = features_at(self.history, self.settings.strategy)
         signal = decide(feat, obs, self.portfolio, self.settings, self.index)
         self.repo.save_tick(asof, "live", payload_from(obs, feat, self.portfolio, signal, "live", self.settings))
         self.repo.save_signal(signal)
+        self.repo.maybe_backup()
         self.index += 1
         return {"observation": obs, "features": feat, "signal": signal, "health": health, "states": states}
 
@@ -113,13 +159,14 @@ class Session:
             self.pending = None
             for fill in fills:
                 self.repo.save_trade(fill)
-        self.history.append(obs)
+        self._remember(obs)
         feat = features_at(self.history, self.settings.strategy)
         signal = decide(feat, obs, self.portfolio, self.settings, self.index)
         if signal.action in {"BUY", "SELL"} and signal.legs:
             self.pending = signal
         self.repo.save_tick(asof, "live", payload_from(obs, feat, self.portfolio, signal, "live", self.settings))
         self.repo.save_signal(signal)
+        self.repo.maybe_backup()
         self.index += 1
         log.info(
             "tick",

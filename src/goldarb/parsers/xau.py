@@ -110,6 +110,30 @@ def parse_yahoo_history(payload: dict) -> list[dict]:
     return rows
 
 
+def parse_goldspot(payload: dict, fetched_at: datetime | None = None) -> RawQuote | None:
+    """Public XAU/USD spot. This is the metal, not a token."""
+    fetched_at = fetched_at or datetime.now(timezone.utc)
+    if str(payload.get("symbol") or "XAU").upper() != "XAU":
+        return None
+    price = parse_number(payload.get("price"))
+    if price is None:
+        return None
+    ts = fetched_at
+    stamp = payload.get("updatedAt")
+    if isinstance(stamp, str):
+        try:
+            ts = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+        except ValueError:
+            ts = fetched_at
+    return RawQuote(
+        instrument="xau_usd",
+        source="goldspot",
+        currency="USD",
+        ts=ts,
+        last=price,
+    )
+
+
 def parse_goldapi(payload: dict, fetched_at: datetime | None = None) -> RawQuote | None:
     fetched_at = fetched_at or datetime.now(timezone.utc)
     price = parse_number(payload.get("price"))

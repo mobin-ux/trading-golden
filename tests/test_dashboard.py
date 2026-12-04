@@ -16,6 +16,10 @@ def test_dashboard_empty_state(tmp_path):
     script = client.get("/static/chart.umd.min.js")
     assert script.status_code == 200
     assert "Chart" in script.text
+    icon = client.get("/favicon.ico")
+    assert icon.status_code == 200
+    css = client.get("/static/style.css")
+    assert "min-width: 0" in css.text
     body = client.get("/api/dashboard").json()
     assert body["kpis"] is None
     assert body["signals"] == []

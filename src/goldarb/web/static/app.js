@@ -9,8 +9,18 @@ function fmt(value, digits = 0) {
   return Number(value).toLocaleString(undefined, { maximumFractionDigits: digits });
 }
 
+function when(ts) {
+  return ts ? String(ts).slice(5, 16).replace("T", " ") : "";
+}
+
 function chart(id, config) {
   const ctx = document.getElementById(id);
+  config.options = {
+    responsive: true,
+    maintainAspectRatio: false,
+    animation: false,
+    ...(config.options || {}),
+  };
   if (charts[id]) {
     charts[id].data = config.data;
     charts[id].update();
@@ -62,7 +72,7 @@ function render(body) {
   ].join("");
 
   const s = body.series || { ts: [] };
-  const labels = (s.ts || []).map((ts) => (ts || "").slice(5, 16));
+  const labels = (s.ts || []).map((ts) => when(ts));
   chart("fair", {
     type: "line",
     data: {
@@ -104,13 +114,13 @@ function render(body) {
   const signals = body.signals || [];
   document.getElementById("signals").innerHTML = signals.length
     ? `<table><tr><th>When</th><th>Action</th><th>Edge</th><th>Why</th></tr>${signals
-        .map((row) => `<tr><td>${esc((row.ts || "").slice(5, 16))}</td><td class="${esc((row.action || "").toLowerCase())}">${esc(row.action)}</td><td>${fmt(row.expected_edge_bps, 1)}</td><td>${esc((row.reasons || []).slice(0, 2).join(" "))}</td></tr>`)
+        .map((row) => `<tr><td class="when">${esc(when(row.ts))}</td><td class="${esc((row.action || "").toLowerCase())}">${esc(row.action)}</td><td>${fmt(row.expected_edge_bps, 1)}</td><td>${esc((row.reasons || []).slice(0, 2).join(" "))}</td></tr>`)
         .join("")}</table>`
     : '<p class="empty">No signals yet.</p>';
   const trades = body.trades || [];
   document.getElementById("trades").innerHTML = trades.length
     ? `<table><tr><th>When</th><th>Side</th><th>Qty</th><th>Price</th></tr>${trades
-        .map((row) => `<tr><td>${esc((row.ts || "").slice(5, 16))}</td><td class="${esc(row.side)}">${esc(row.side)} ${esc(row.instrument)}</td><td>${fmt(row.qty, 4)}</td><td>${fmt(row.price, 0)}</td></tr>`)
+        .map((row) => `<tr><td class="when">${esc(when(row.ts))}</td><td class="${esc(row.side)}">${esc(row.side)} ${esc(row.instrument)}</td><td>${fmt(row.qty, 4)}</td><td>${fmt(row.price, 0)}</td></tr>`)
         .join("")}</table>`
     : '<p class="empty">No fills yet. A signal waits for the next tick.</p>';
   const providers = body.providers || [];

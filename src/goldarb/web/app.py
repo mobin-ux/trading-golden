@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from fastapi import FastAPI, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
@@ -22,6 +22,15 @@ def create_app(repo: Repository) -> FastAPI:
     @app.get("/", response_class=HTMLResponse)
     def index(request: Request):
         return templates.TemplateResponse(request, "index.html", {"title": "goldarb"})
+
+    @app.get("/favicon.ico", include_in_schema=False)
+    def favicon():
+        icon = (
+            "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'>"
+            "<rect width='32' height='32' rx='6' fill='#12110e'/>"
+            "<circle cx='16' cy='16' r='7' fill='#e6c36a'/></svg>"
+        )
+        return Response(content=icon, media_type="image/svg+xml")
 
     @app.get("/api/dashboard")
     def dashboard():

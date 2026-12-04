@@ -13,22 +13,24 @@ from goldarb.models import Fill, Observation, Portfolio, Signal
 from goldarb.observe import bar_observation, observation_from_states
 from goldarb.providers.hub import ProviderHub
 from goldarb.storage.sqlite_repo import Repository
+from goldarb.strategy.allocate import allocate
 from goldarb.strategy.decide import decide
 
 log = logging.getLogger("goldarb.session")
 
 
-def payload_from(obs: Observation, feat, portfolio: Portfolio, signal: Signal, origin: str) -> dict:
+def payload_from(obs: Observation, feat, portfolio: Portfolio, signal: Signal, origin: str, settings: Settings | None = None) -> dict:
     upper = None if feat.theta is None or feat.sigma is None else feat.theta + feat.sigma
     lower = None if feat.theta is None or feat.sigma is None else feat.theta - feat.sigma
     price = feat.dom_pure or feat.paxg_pure
-    return {
+    body = {
         "origin": origin,
         "gold_18k": obs.gold_18k,
         "usd_free": obs.usd_free,
         "usdt": obs.usdt,
         "xau_usd": obs.xau_usd,
         "paxg_toman": obs.paxg_toman,
+        "paxg_usdt": obs.paxg_usdt,
         "xaut_toman": obs.xaut_toman,
         "emami": obs.emami,
         "fair_free": feat.fair_18k_free,
@@ -65,6 +67,9 @@ def payload_from(obs: Observation, feat, portfolio: Portfolio, signal: Signal, o
         "lead_lag_beta": feat.lead_lag_beta,
         "corr": feat.corr,
     }
+    if settings is not None:
+        body["allocation"] = allocate(obs, feat, portfolio, signal, settings)
+    return body
 
 
 class Session:
@@ -88,7 +93,7 @@ class Session:
         self.history.append(obs)
         feat = features_at(self.history, self.settings.strategy)
         signal = decide(feat, obs, self.portfolio, self.settings, self.index)
-        self.repo.save_tick(asof, "live", payload_from(obs, feat, self.portfolio, signal, "live"))
+        self.repo.save_tick(asof, "live", payload_from(obs, feat, self.portfolio, signal, "live", self.settings))
         self.repo.save_signal(signal)
         self.index += 1
         return {"observation": obs, "features": feat, "signal": signal, "health": health, "states": states}
@@ -113,7 +118,7 @@ class Session:
         signal = decide(feat, obs, self.portfolio, self.settings, self.index)
         if signal.action in {"BUY", "SELL"} and signal.legs:
             self.pending = signal
-        self.repo.save_tick(asof, "live", payload_from(obs, feat, self.portfolio, signal, "live"))
+        self.repo.save_tick(asof, "live", payload_from(obs, feat, self.portfolio, signal, "live", self.settings))
         self.repo.save_signal(signal)
         self.index += 1
         log.info(
@@ -138,7 +143,7 @@ def persist_backtest(repo: Repository, result, settings: Settings) -> None:
         feat = result.features[i]
         signal = result.signals[i]
         book = Portfolio(cash_toman=result.cash_path[i])
-        body = payload_from(obs, feat, book, signal, origin)
+        body = payload_from(obs, feat, book, signal, origin, settings)
         body["pure_grams"] = result.pure_grams[i]
         body["cash"] = result.cash_path[i]
         if i < len(result.positions):

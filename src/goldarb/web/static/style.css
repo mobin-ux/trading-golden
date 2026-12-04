@@ -22,7 +22,7 @@ body {
   color: var(--text);
   font: 15px/1.7 Vazirmatn, Tahoma, sans-serif;
 }
-header, .banner, .status, .kpis, .charts, .tables, footer {
+header, .banner, .status, .kpis, .alloc, .charts, .tables, footer {
   width: min(1180px, calc(100% - 32px));
   margin-left: auto;
   margin-right: auto;
@@ -69,6 +69,19 @@ h2 { margin: 0 0 12px; font-size: 16px; font-weight: 560; }
   gap: 12px;
   margin: 8px auto 16px;
 }
+.quotes { grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
+.alloc { margin-bottom: 16px; }
+.alloc-bar { display: flex; height: 12px; border-radius: 999px; overflow: hidden; margin: 8px 0 14px; background: #2c281f; }
+.alloc-bar i { display: block; height: 100%; }
+.bar-gold_18k { background: #e6c36a; }
+.bar-intl { background: #8eb4e8; }
+.bar-usdt { background: #8fceab; }
+.bar-irt { background: #c4b49a; }
+.bar-reserve { background: #5c5344; }
+.table-scroll { overflow-x: auto; }
+.alloc table { width: 100%; min-width: 1120px; }
+.alloc th, .alloc td { vertical-align: top; }
+.alloc td:nth-child(-n+7), .alloc th:nth-child(-n+7) { white-space: nowrap; }
 .kpi, article {
   background: var(--card);
   border: 1px solid var(--line);

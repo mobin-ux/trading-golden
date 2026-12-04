@@ -70,6 +70,12 @@ def create_app(repo: Repository, rate_per_minute: int = 120, refresh=None) -> Fa
 
     @app.get("/api/dashboard")
     def dashboard():
+        try:
+            return _dashboard()
+        except Exception:
+            return JSONResponse({"error": "خواندن دفتر ناموفق بود."}, status_code=500)
+
+    def _dashboard():
         ticks = repo.ticks(600)
         latest = ticks[-1] if ticks else None
         origin = latest.get("origin") if latest else None
@@ -100,6 +106,10 @@ def create_app(repo: Repository, rate_per_minute: int = 120, refresh=None) -> Fa
 
     @app.get("/api/health")
     def health():
-        return {"ok": True, "ticks": len(repo.ticks(1))}
+        try:
+            ticks = len(repo.ticks(1))
+        except Exception:
+            return JSONResponse({"ok": False, "error": "خواندن دفتر ناموفق بود."}, status_code=500)
+        return {"ok": True, "ticks": ticks}
 
     return app

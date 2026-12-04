@@ -9,9 +9,30 @@ function faDigits(value) {
   return String(value ?? "").replace(/\d/g, (digit) => DIGITS[digit]);
 }
 
+function isolate(text) {
+  const body = String(text).replace(/^[\u200E\u202A]+/, "").replace(/\u202C$/, "");
+  return `\u202A${body}\u202C`;
+}
+
+function reasonHtml(text) {
+  return esc(reason(text)).replace(/\u202A([^\u202C]*)\u202C/g, '<bdi dir="ltr">$1</bdi>');
+}
+
+function num(value) {
+  const text = String(value ?? "").trim();
+  if (/^-?\d+(\.\d+)?$/.test(text)) {
+    const places = text.includes(".") ? text.split(".")[1].length : 0;
+    return isolate(Number(text).toLocaleString("fa-IR", {
+      minimumFractionDigits: places,
+      maximumFractionDigits: places,
+    }));
+  }
+  return isolate(faDigits(text));
+}
+
 function fmt(value, digits = 0) {
   if (value === null || value === undefined || Number.isNaN(Number(value))) return "—";
-  return faDigits(Number(value).toLocaleString("en-US", { maximumFractionDigits: digits }));
+  return isolate(Number(value).toLocaleString("fa-IR", { maximumFractionDigits: digits }));
 }
 
 function gregorianToJalali(gy, gm, gd) {
@@ -52,7 +73,7 @@ function venue(name) {
 
 function reason(text) {
   const rules = [
-    [/^warming up \((\d+)\/(\d+)\)$/, (_, a, b) => `در حال گرم شدن (${faDigits(a)} از ${faDigits(b)})`],
+    [/^warming up \((\d+)\/(\d+)\)$/, (_, a, b) => `در حال گرم شدن (${num(a)} از ${num(b)})`],
     [/^This is not a risk-free gap\./, () => "این شکاف بدون ریسک نیست. کارمزد، دفتر سفارش، تسویه، عیار و مبنای آتی یا توکن می‌تواند آن را باز نگه دارد."],
     [/^international pure-gram price is a proxy/, () => "قیمت گرم خالص بین‌المللی نماینده است و دفتر نوبیتکس نیست."],
     [/^domestic 18k quote failed quality checks$/, () => "قیمت ۱۸ عیار از کنترل کیفیت رد شد."],
@@ -61,25 +82,25 @@ function reason(text) {
     [/^cooldown after the last fill$/, () => "فاصله اجباری پس از آخرین معامله."],
     [/^no venue passed the session and quality gates$/, () => "هیچ بازاری از دروازه نشست و کیفیت رد نشد."],
     [/^volatility scaling cut size below the floor$/, () => "مقیاس نوسان، اندازه را از کف پایین‌تر برد."],
-    [/^cross-spread z=([-0-9.]+): domestic gold is rich versus international$/, (_, z) => `شکاف نسبی ${faDigits(z)}: طلای داخلی نسبت به جهانی گران است.`],
-    [/^cross-spread z=([-0-9.]+): domestic gold is cheap versus international$/, (_, z) => `شکاف نسبی ${faDigits(z)}: طلای داخلی نسبت به جهانی ارزان است.`],
+    [/^cross-spread z=([-0-9.]+): domestic gold is rich versus international$/, (_, z) => `شکاف نسبی ${num(z)}: طلای داخلی نسبت به جهانی گران است.`],
+    [/^cross-spread z=([-0-9.]+): domestic gold is cheap versus international$/, (_, z) => `شکاف نسبی ${num(z)}: طلای داخلی نسبت به جهانی ارزان است.`],
     [/^domestic looks cheap, but the Tehran session is closed or the quote is bad$/, () => "طلای داخلی ارزان به نظر می‌رسد، اما نشست تهران بسته است یا قیمت نامعتبر است."],
     [/^already in (.+)$/, (_, name) => `از قبل در ${venue(name)} هستیم.`],
     [/^switch needs to exit (.+), and that session is closed$/, (_, names) => `جابه‌جایی باید از ${names.split(", ").map(venue).join("، ")} خارج شود و آن نشست بسته است.`],
-    [/^OU half-life is ([-0-9.]+) bars$/, (_, n) => `نیمه‌عمر بازگشت ${faDigits(n)} کندل است.`],
-    [/^expected edge ([-0-9.]+) bps after costs, versus a ([-0-9.]+) bp margin$/, (_, edge, margin) => `لبه مورد انتظار ${faDigits(edge)} واحد در ده هزار پس از هزینه، در برابر حاشیه ${faDigits(margin)}.`],
-    [/^domestic looks sticky versus international gold \(beta ([-0-9.]+)\)$/, (_, beta) => `طلای داخلی نسبت به جهانی چسبنده است (بتا ${faDigits(beta)}).`],
-    [/^mean reversion does not clear costs \(edge ([-0-9.]+) bps\)$/, (_, edge) => `بازگشت به میانگین هزینه را پوشش نمی‌دهد (لبه ${faDigits(edge)}).`],
+    [/^OU half-life is ([-0-9.]+) bars$/, (_, n) => `نیمه‌عمر بازگشت ${num(n)} کندل است.`],
+    [/^expected edge ([-0-9.]+) bps after costs, versus a ([-0-9.]+) bp margin$/, (_, edge, margin) => `لبه مورد انتظار ${num(edge)} واحد در ده هزار پس از هزینه، در برابر حاشیه ${num(margin)}.`],
+    [/^domestic looks sticky versus international gold \(beta ([-0-9.]+)\)$/, (_, beta) => `طلای داخلی نسبت به جهانی چسبنده است (بتا ${num(beta)}).`],
+    [/^mean reversion does not clear costs \(edge ([-0-9.]+) bps\)$/, (_, edge) => `بازگشت به میانگین هزینه را پوشش نمی‌دهد (لبه ${num(edge)}).`],
     [/^no switch clears the cost margin; keep the current metal$/, () => "هیچ جابه‌جایی حاشیه هزینه را رد نمی‌کند؛ فلز فعلی می‌ماند."],
-    [/^cash stays put: waiting is worth about ([-0-9.]+) bps, above ([-0-9.]+) bps of Toman inflation over the horizon$/, (_, wait, drift) => `نقد می‌ماند: انتظار حدود ${faDigits(wait)} واحد می‌ارزد و از ${faDigits(drift)} واحد تورم تومان در افق بیشتر است.`],
+    [/^cash stays put: waiting is worth about ([-0-9.]+) bps, above ([-0-9.]+) bps of Toman inflation over the horizon$/, (_, wait, drift) => `نقد می‌ماند: انتظار حدود ${num(wait)} واحد می‌ارزد و از ${num(drift)} واحد تورم تومان در افق بیشتر است.`],
     [/^deploy into (.+), the cheapest pure gram after the fee$/, (_, name) => `ورود به ${venue(name)}، ارزان‌ترین گرم خالص پس از کارمزد.`],
-    [/^cash does not beat inflation here \(([-0-9.]+) bps versus ([-0-9.]+) bps\)$/, (_, wait, drift) => `نقد اینجا تورم را شکست نمی‌دهد (${faDigits(wait)} در برابر ${faDigits(drift)}).`],
-    [/^smaller discrepancy is visible \(z=([-0-9.]+)\) but it stays inside the entry band$/, (_, z) => `اختلاف کوچک‌تر دیده می‌شود (${faDigits(z)}) اما هنوز داخل باند ورود است و معامله نمی‌شود.`],
+    [/^cash does not beat inflation here \(([-0-9.]+) bps versus ([-0-9.]+) bps\)$/, (_, wait, drift) => `نقد اینجا تورم را شکست نمی‌دهد (${num(wait)} در برابر ${num(drift)}).`],
+    [/^smaller discrepancy is visible \(z=([-0-9.]+)\) but it stays inside the entry band$/, (_, z) => `اختلاف کوچک‌تر دیده می‌شود (${num(z)}) اما هنوز داخل باند ورود است و معامله نمی‌شود.`],
     [/^BRSAPI_KEY is not set$/, () => "کلید منبع دوم تنظیم نشده است."],
     [/^NAVASAN_KEY is not set$/, () => "کلید نوسان تنظیم نشده است."],
     [/^GOLDAPI_KEY is not set$/, () => "کلید قیمت جهانی تنظیم نشده است."],
     [/^METALS_DEV_KEY is not set$/, () => "کلید فلزات تنظیم نشده است."],
-    [/^(\d+) quotes$/, (_, n) => `${faDigits(n)} قیمت`],
+    [/^(\d+) quotes$/, (_, n) => `${num(n)} قیمت`],
   ];
   for (const [pattern, render] of rules) {
     const found = String(text).match(pattern);
@@ -87,6 +108,13 @@ function reason(text) {
   }
   return text;
 }
+
+const ltrNumbers = {
+  id: "ltrNumbers",
+  beforeDraw(chart) {
+    chart.ctx.direction = "ltr";
+  },
+};
 
 function chart(id, config) {
   const ctx = document.getElementById(id);
@@ -96,6 +124,7 @@ function chart(id, config) {
     animation: false,
     ...(config.options || {}),
   };
+  config.plugins = [ltrNumbers];
   if (charts[id]) {
     charts[id].data = config.data;
     charts[id].update();
@@ -112,7 +141,9 @@ function axis() {
       font: { family: "Vazirmatn" },
       callback(value) {
         const label = this.getLabelForValue ? this.getLabelForValue(value) : value;
-        return faDigits(label);
+        const text = String(label);
+        if (/^-?\d/.test(text)) return num(text);
+        return text;
       },
     },
     grid: { color: "#2c281f" },
@@ -124,7 +155,7 @@ function line(label, data, color, extra = {}) {
 }
 
 function tile(label, value) {
-  return `<div class="kpi"><span>${esc(label)}</span><strong>${esc(value)}</strong></div>`;
+  return `<div class="kpi"><span>${esc(label)}</span><strong dir="ltr">${esc(value)}</strong></div>`;
 }
 
 function legend() {
@@ -203,19 +234,19 @@ function render(body) {
   const signals = body.signals || [];
   document.getElementById("signals").innerHTML = signals.length
     ? `<table><tr><th>زمان</th><th>تصمیم</th><th>لبه</th><th>دلیل</th></tr>${signals
-        .map((row) => `<tr><td class="when">${esc(when(row.ts))}</td><td class="${esc((row.action || "").toLowerCase())}">${esc(ACTIONS[row.action] || row.action)}</td><td>${fmt(row.expected_edge_bps, 1)}</td><td>${esc((row.reasons || []).slice(0, 2).map(reason).join(" "))}</td></tr>`)
+        .map((row) => `<tr><td class="when">${esc(when(row.ts))}</td><td class="${esc((row.action || "").toLowerCase())}">${esc(ACTIONS[row.action] || row.action)}</td><td dir="ltr">${fmt(row.expected_edge_bps, 1)}</td><td>${(row.reasons || []).slice(0, 2).map(reasonHtml).join(" ")}</td></tr>`)
         .join("")}</table>`
     : '<p class="empty">هنوز سیگنالی ثبت نشده است.</p>';
   const trades = body.trades || [];
   document.getElementById("trades").innerHTML = trades.length
     ? `<table><tr><th>زمان</th><th>سمت</th><th>مقدار</th><th>قیمت</th></tr>${trades
-        .map((row) => `<tr><td class="when">${esc(when(row.ts))}</td><td class="${esc(row.side)}">${esc(SIDES[row.side] || row.side)} ${esc(venue(row.instrument))}</td><td>${fmt(row.qty, 4)}</td><td>${fmt(row.price, 0)}</td></tr>`)
+        .map((row) => `<tr><td class="when">${esc(when(row.ts))}</td><td class="${esc(row.side)}">${esc(SIDES[row.side] || row.side)} ${esc(venue(row.instrument))}</td><td dir="ltr">${fmt(row.qty, 4)}</td><td dir="ltr">${fmt(row.price, 0)}</td></tr>`)
         .join("")}</table>`
     : '<p class="empty">هنوز معامله‌ای پر نشده است. سیگنال تا نوبت بعد منتظر می‌ماند.</p>';
   const providers = body.providers || [];
   document.getElementById("providers").innerHTML = providers.length
     ? `<table><tr><th>نام</th><th>وضعیت</th></tr>${providers
-        .map((row) => `<tr><td><bdi>${esc(row.name)}</bdi></td><td class="${esc(row.state)}">${esc(STATES[row.state] || row.state)}<br><span class="empty">${esc(reason(row.detail || ""))}</span></td></tr>`)
+        .map((row) => `<tr><td><bdi>${esc(row.name)}</bdi></td><td class="${esc(row.state)}">${esc(STATES[row.state] || row.state)}<br><span class="empty">${reasonHtml(row.detail || "")}</span></td></tr>`)
         .join("")}</table>`
     : '<p class="empty">هنوز هیچ منبعی گزارش نداده است.</p>';
 }

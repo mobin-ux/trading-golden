@@ -1,1 +1,62 @@
-# trading-golden
+# goldarb
+
+Paper monitor for Iranian and international gold. It prints BUY, SELL, HOLD, and WAIT signals and fills them on the next tick. The score is accumulated **pure gold grams**, starting from 1,000,000 Toman and no metal. A gap between Tehran and a token is not treated as a risk-free trade.
+
+## What it watches
+
+Domestic 18k gram, Emami, mesghal, and the free-market dollar come from TGJU. BrsApi and Navasan are optional keyed fallbacks. Tradeable legs come from the Nobitex public books for PAXGIRT, XAUTIRT, and PAXGUSDT. USDTIRT's order book is often blocked, so the USDT price falls back to Nobitex market stats. XAU/USD prefers the Swissquote public BBO, then a PAXG proxy, then Yahoo gold futures (flagged as a basis), then the TGJU ons print.
+
+Rial quotes are stored as Toman (Rial / 10). Dollar quotes stay in dollars. One troy ounce is 31.1034768 g, 18k is 0.750 fine, and an 18k gram is a mesghal divided by 4.3318.
+
+## Install
+
+```bash
+python -m venv .venv
+source .venv/bin/activate
+pip install -e ".[dev]"
+cp .env.example .env   # optional keys: BRSAPI_KEY, NAVASAN_KEY, GOLDAPI_KEY, METALS_DEV_KEY
+```
+
+`tzdata` is installed so `Asia/Tehran` works on Windows. Missing keys skip that provider. They are never written to the logs.
+
+## Commands
+
+```bash
+goldarb fetch-once                  # one snapshot, advisory signal, no fill
+goldarb run                         # refresh every 60s, paper-trade, serve the dashboard
+goldarb run --serve-only            # dashboard only
+goldarb download-history --out data/history
+goldarb backtest --history data/history --db data/goldarb.sqlite
+goldarb backtest --bars 240 --db data/goldarb.sqlite   # labelled synthetic path
+goldarb walkforward --bars 240
+goldarb report --out data/report.html
+```
+
+The dashboard is at `http://127.0.0.1:8000`. Chart.js is vendored under `src/goldarb/web/static/`; the page does not call a CDN. A synthetic or historical book shows a banner so it is not mistaken for a live quote.
+
+`fetch-once` does not queue a fill. `run` fills the previous signal on the arrival book of the next refresh.
+
+## Strategy
+
+The trade is the log gap between the domestic pure-gram price and the PAXG (or XAUT) pure-gram price. An Ornstein-Uhlenbeck fit on that gap proposes a switch only when the expected reversion clears round-trip fees, the spread, and a margin. Cash is held only when the expected wait beats a configurable Toman inflation drift. The first deployment buys the cheapest open venue in pure-gram terms. Fills walk the next tick's book. Tehran hours default to Saturday–Wednesday, 11:00–18:00 Asia/Tehran.
+
+1,000,000 Toman cannot buy one gram at current prices or 0.001 oz of PAXG. Paper minimums are therefore small (`min_gram_18k` 0.0001, `min_oz` 1e-5). Set `costs.enforce_exchange_minimums` to true to refuse those sizes.
+
+## Backtest
+
+The backtest calls the same feature and decision code as the live loop. Walk-forward chooses parameters on a train window and reports only the following test window, including a deflated Sharpe against the size of the search. Benchmarks are buy-and-hold domestic 18k and buy-and-hold PAXG. `download-history` pulls TGJU daily, Nobitex UDF, and Yahoo. USDT history may be missing when Cloudflare blocks that symbol; the spread still uses PAXGIRT. If those downloads fail, `--bars` builds a clearly labelled synthetic path.
+
+## Tests
+
+```bash
+pytest
+pytest -m live    # hits TGJU, Nobitex, Swissquote, and Binance Vision
+```
+
+The default run does not touch the network.
+
+## Configuration
+
+`config/default.yaml` holds refresh, session hours, costs, sanity ranges, and the strategy. `config/symbols.yaml` maps provider fields. Secrets stay in the environment. SQLite uses WAL behind `Repository`; the tables are ordinary enough to move to Postgres later.
+
+This environment snapshot was built when the repository only contained the README. A later agent boot from that snapshot still needs `pip install -e ".[dev]"` before `goldarb` runs.

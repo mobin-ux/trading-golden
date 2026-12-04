@@ -1,0 +1,1 @@
+{"chart": {"result": [{"meta": {"symbol": "GC=F", "currency": "USD", "instrumentType": "FUTURE", "regularMarketPrice": 3742.5, "exchangeName": "CME"}, "timestamp": [1796250000, 1796336400], "indicators": {"quote": [{"open": [3730.0, 3740.0], "high": [3755.0, 3760.0], "low": [3720.0, 3735.0], "close": [3740.0, 3742.5]}]}}], "error": null}}

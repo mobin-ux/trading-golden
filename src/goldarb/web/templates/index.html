@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>goldarb</title>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <header>
+    <div>
+      <p class="eyebrow">paper book · pure grams</p>
+      <h1>goldarb</h1>
+    </div>
+    <p id="clock" class="clock">waiting for a tick</p>
+  </header>
+  <div id="banner" class="banner hidden"></div>
+  <section class="kpis" id="kpis"></section>
+  <section class="charts">
+    <article>
+      <h2>18k gram versus fair value</h2>
+      <canvas id="fair"></canvas>
+    </article>
+    <article>
+      <h2>Cross-spread x, with a one-sigma band</h2>
+      <canvas id="spread"></canvas>
+    </article>
+    <article class="wide">
+      <h2>Pure gold grams</h2>
+      <canvas id="grams"></canvas>
+    </article>
+  </section>
+  <section class="tables">
+    <article>
+      <h2>Signals</h2>
+      <div id="signals"></div>
+    </article>
+    <article>
+      <h2>Trades</h2>
+      <div id="trades"></div>
+    </article>
+    <article>
+      <h2>Providers</h2>
+      <div id="providers"></div>
+    </article>
+  </section>
+  <footer>A gap between Tehran and a token is not a risk-free trade. The book is paper, and the score is pure grams, not Toman.</footer>
+  <script src="/static/chart.umd.min.js"></script>
+  <script src="/static/app.js"></script>
+</body>
+</html>

@@ -33,10 +33,19 @@ class _Window:
         return True
 
 
-def create_app(repo: Repository, rate_per_minute: int = 120) -> FastAPI:
+def create_app(repo: Repository, rate_per_minute: int = 120, refresh=None) -> FastAPI:
     app = FastAPI(title="گلدآرب")
     limiter = _Window(rate_per_minute)
     app.mount("/static", StaticFiles(directory=str(WEB / "static")), name="static")
+
+    if refresh is not None:
+
+        @app.middleware("http")
+        async def live_refresh(request: Request, call_next):
+            path = request.url.path
+            if path == "/" or path.startswith("/api/"):
+                await refresh()
+            return await call_next(request)
 
     @app.middleware("http")
     async def rate_limit(request: Request, call_next):

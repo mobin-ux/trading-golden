@@ -30,6 +30,9 @@ where = ["src"]
 [tool.setuptools.package-data]
 goldarb = ["web/static/*", "web/templates/*"]
 
+[tool.vercel]
+entrypoint = "app.py"
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-m 'not live'"

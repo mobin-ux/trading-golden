@@ -12,7 +12,14 @@ from goldarb.parsers.navasan import parse_navasan
 from goldarb.parsers.nobitex import parse_nobitex_orderbook, parse_nobitex_stats
 from goldarb.parsers.tabangohar import parse_tabangohar_html, parse_tabangohar_live
 from goldarb.parsers.tgju import parse_tgju
-from goldarb.parsers.xau import parse_binance_bookticker, parse_goldapi, parse_metalsdev, parse_swissquote, parse_yahoo_chart
+from goldarb.parsers.xau import (
+    parse_binance_bookticker,
+    parse_goldapi,
+    parse_goldspot,
+    parse_metalsdev,
+    parse_swissquote,
+    parse_yahoo_chart,
+)
 from goldarb.providers.http import CircuitBreaker, HttpJson
 
 log = logging.getLogger("goldarb.providers")
@@ -83,6 +90,7 @@ class ProviderHub:
             self.navasan(),
             self.nobitex(),
             self.swissquote(),
+            self.goldspot(),
             self.binance(),
             self.yahoo(),
             self.goldapi(),
@@ -187,6 +195,18 @@ class ProviderHub:
             return ([quote] if quote else []), latency
 
         return await self._run("swissquote", run())
+
+    async def goldspot(self):
+        async def run():
+            cfg = self.settings.providers["goldspot"]
+            payload, latency = await self._client("goldspot").get_json(
+                cfg["url"],
+                headers={"User-Agent": "Mozilla/5.0 goldarb/0.1", "Accept": "application/json"},
+            )
+            quote = parse_goldspot(payload)
+            return ([quote] if quote else []), latency
+
+        return await self._run("goldspot", run())
 
     async def binance(self):
         async def run():

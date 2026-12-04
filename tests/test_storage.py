@@ -1,0 +1,103 @@
+from datetime import datetime, timezone
+
+import pytest
+
+from goldarb.config import ROOT
+from goldarb.models import Features, Observation, Portfolio
+from goldarb.session import Session
+from goldarb.storage.sqlite_repo import Repository
+from goldarb.strategy.decide import decide
+
+ASOF = datetime(2026, 12, 4, 12, tzinfo=timezone.utc)
+
+
+def test_restart_keeps_rows_and_a_second_migrate_does_not_wipe_them(tmp_path):
+    path = tmp_path / "book.sqlite"
+    repo = Repository(path)
+    repo.save_tick(ASOF, "live", {"gold_18k": 26_000_000, "cash": 1_000_000})
+    repo.migrate()
+    again = Repository(path)
+    assert again.count_ticks() == 1
+    assert again.ticks(5)[0]["gold_18k"] == 26_000_000
+    report = again.integrity()
+    assert report["ok"]
+    assert report["counts"]["ticks"] == 1
+
+
+def test_backup_restores_missing_rows_and_keeps_newer_ones(tmp_path):
+    repo = Repository(tmp_path / "book.sqlite")
+    repo.save_tick(ASOF, "live", {"gold_18k": 26_000_000})
+    saved = repo.backup()
+    with repo._connect() as conn:
+        conn.execute("DELETE FROM ticks")
+    assert repo.count_ticks() == 0
+    restored = repo.restore(saved["id"])
+    assert restored["ticks"] == 1
+    assert repo.ticks(5)[0]["gold_18k"] == 26_000_000
+    repo.save_tick(datetime(2026, 12, 4, 13, tzinfo=timezone.utc), "live", {"gold_18k": 26_100_000})
+    repo.restore(saved["id"])
+    prices = [row["gold_18k"] for row in repo.ticks(10)]
+    assert prices == [26_000_000, 26_100_000]
+
+
+def test_a_bad_payload_fails_the_integrity_check(tmp_path):
+    repo = Repository(tmp_path / "book.sqlite")
+    with repo._connect() as conn:
+        conn.execute(
+            "INSERT INTO ticks (ts, origin, payload, row_key) VALUES (?, ?, ?, ?)",
+            ("2026-12-04T12:00:00+00:00", "live", "{", "not-the-hash"),
+        )
+    report = repo.integrity()
+    assert not report["ok"]
+    assert report["problems"]
+
+
+def test_durable_store_refuses_to_be_erased(tmp_path):
+    repo = Repository(tmp_path / "book.sqlite")
+    repo.durable = True
+    with pytest.raises(RuntimeError):
+        repo.clear()
+    assert repo.count_ticks() == 0
+
+
+def test_migration_files_do_not_delete_tables():
+    files = list((ROOT / "migrations").glob("*.sql"))
+    assert files
+    text = "\n".join(path.read_text(encoding="utf-8").lower() for path in files)
+    for token in ("drop table", "drop column", "truncate", "delete from"):
+        assert token not in text
+
+
+def test_a_new_session_continues_the_stored_book(settings, tmp_path):
+    repo = Repository(tmp_path / "book.sqlite")
+    repo.save_tick(
+        ASOF,
+        "live",
+        {"gold_18k": 26_000_000, "cash": 800_000, "grams_18k": 0.01, "paxg_oz": 0, "xaut_oz": 0, "killed": False},
+    )
+    session = Session(settings, repo)
+    assert session.index == 1
+    assert session.portfolio.cash_toman == 800_000
+    assert session.portfolio.grams_18k == 0.01
+    assert len(session.history) == 1
+    assert session.history[0].gold_18k == 26_000_000
+
+
+def test_futures_reference_does_not_open_a_trade_without_a_token_book(settings):
+    feat = Features(ready=True, x_proxy=True, z=-2.0, x=-0.04, theta=0.0, phi=0.8, half_life=4, sigma=0.01)
+    obs = Observation(
+        ts=ASOF,
+        gold_18k=26_000_000,
+        gold_18k_bid=25_900_000,
+        gold_18k_ask=26_100_000,
+        usd_free=300_000,
+        usdt=305_000,
+        xau_usd=3900,
+        basis="futures",
+        in_tehran_hours=True,
+        quality={"gold_18k": "good", "xau_usd": "degraded", "paxg_toman": "bad", "xaut_toman": "bad"},
+    )
+    signal = decide(feat, obs, Portfolio(cash_toman=1_000_000), settings, 40)
+    assert signal.action == "WAIT"
+    assert signal.legs == ()
+    assert any("futures" in reason for reason in signal.reasons)

@@ -75,28 +75,30 @@ function when(ts, withTime = true) {
 
 const ACTIONS = { BUY: "خرید", SELL: "فروش", HOLD: "نگهداری", WAIT: "انتظار" };
 const SIDES = { buy: "خرید", sell: "فروش" };
-const VENUES = { gold_18k: "طلای ۱۸ عیار", paxg: "پکس‌گلد", xaut: "تتر گلد", usdt: "تتر" };
-const STATES = { ok: "سالم", error: "خطا", skipped: "متوقف", open: "قطع", closed: "بسته", half_open: "نیمه‌باز" };
+const VENUES = { gold_18k: "طلای ۱۸ عیار", paxg: "پکس‌گلد", xaut: "تترگلد", usdt: "تتر" };
+const STATES = { ok: "فعال", error: "خطا", skipped: "غیرفعال", open: "قطع موقت", closed: "بسته", half_open: "در حال آزمایش" };
+const FRESH = { fresh: "تازه", delayed: "با تأخیر", stale: "کهنه", missing: "ناموجود" };
 const BUCKETS = {
   gold_18k: "طلای ۱۸ عیار ایران",
-  intl: "طلای جهانی در نوبیتکس",
+  intl: "طلای توکن‌شده نوبیتکس",
   usdt: "تتر",
   irt: "ریال",
-  reserve: "ذخیره معامله‌نشده",
+  reserve: "ذخیره نقد",
 };
 const PROVIDERS = {
   tabangohar: "تابان‌گهر",
-  tgju: "تی‌جی‌جی‌یو",
-  brsapi: "برس‌ای‌پی‌آی",
+  tgju: "طلا و ارز",
+  brsapi: "منبع بازار",
   navasan: "نوسان",
   nobitex: "نوبیتکس",
   swissquote: "سوئیس‌کوت",
+  goldspot: "انس نقدی",
   binance: "بایننس",
   yahoo: "یاهو",
-  goldapi: "گلد ای‌پی‌آی",
+  goldapi: "گلد‌ای‌پی‌آی",
   metalsdev: "متالز",
 };
-const BASIS = { futures: "مبنای آتی", paxg_proxy: "نماینده پکس‌گلد", derived_mesghal: "مشتق از مثقال" };
+const BASIS = { futures: "آتی، نه نقدی", paxg_proxy: "توکن، نه انس نقدی", derived_mesghal: "محاسبه‌شده از مثقال" };
 
 function venue(name) {
   return VENUES[name] || name;
@@ -104,50 +106,51 @@ function venue(name) {
 
 function reason(text) {
   const rules = [
-    [/^warming up \((\d+)\/(\d+)\)$/, (_, a, b) => `در حال گرم شدن (${num(a)} از ${num(b)})`],
-    [/^This is not a risk-free gap\./, () => "این شکاف بدون ریسک نیست. کارمزد، دفتر سفارش، تسویه، عیار و مبنای آتی یا توکن می‌تواند آن را باز نگه دارد."],
-    [/^international pure-gram price is a proxy/, () => "قیمت گرم خالص بین‌المللی نماینده است و دفتر نوبیتکس نیست."],
-    [/^domestic 18k quote failed quality checks$/, () => "قیمت ۱۸ عیار از کنترل کیفیت رد شد."],
-    [/^gram-drawdown kill switch is latched$/, () => "کلید قطع افت گرم طلا فعال شده است."],
-    [/^kill switch wants cash, but the domestic session is closed$/, () => "کلید قطع نقد می‌خواهد، اما نشست داخلی بسته است."],
-    [/^cooldown after the last fill$/, () => "فاصله اجباری پس از آخرین معامله."],
-    [/^no venue passed the session and quality gates$/, () => "هیچ بازاری از دروازه نشست و کیفیت رد نشد."],
-    [/^volatility scaling cut size below the floor$/, () => "مقیاس نوسان، اندازه را از کف پایین‌تر برد."],
-    [/^cross-spread z=([-0-9.]+): domestic gold is rich versus international$/, (_, z) => `شکاف نسبی ${num(z)}: طلای داخلی نسبت به جهانی گران است.`],
-    [/^cross-spread z=([-0-9.]+): domestic gold is cheap versus international$/, (_, z) => `شکاف نسبی ${num(z)}: طلای داخلی نسبت به جهانی ارزان است.`],
-    [/^domestic looks cheap, but the Tehran session is closed or the quote is bad$/, () => "طلای داخلی ارزان به نظر می‌رسد، اما نشست تهران بسته است یا قیمت نامعتبر است."],
-    [/^already in (.+)$/, (_, name) => `از قبل در ${venue(name)} هستیم.`],
-    [/^switch needs to exit (.+), and that session is closed$/, (_, names) => `جابه‌جایی باید از ${names.split(", ").map(venue).join("، ")} خارج شود و آن نشست بسته است.`],
-    [/^OU half-life is ([-0-9.]+) bars$/, (_, n) => `نیمه‌عمر بازگشت ${num(n)} کندل است.`],
-    [/^expected edge ([-0-9.]+) bps after costs, versus a ([-0-9.]+) bp margin$/, (_, edge, margin) => `لبه مورد انتظار ${num(edge)} واحد در ده هزار پس از هزینه، در برابر حاشیه ${num(margin)}.`],
-    [/^domestic looks sticky versus international gold \(beta ([-0-9.]+)\)$/, (_, beta) => `طلای داخلی نسبت به جهانی چسبنده است (بتا ${num(beta)}).`],
-    [/^mean reversion does not clear costs \(edge ([-0-9.]+) bps\)$/, (_, edge) => `بازگشت به میانگین هزینه را پوشش نمی‌دهد (لبه ${num(edge)}).`],
-    [/^no switch clears the cost margin; keep the current metal$/, () => "هیچ جابه‌جایی حاشیه هزینه را رد نمی‌کند؛ فلز فعلی می‌ماند."],
-    [/^cash stays put: waiting is worth about ([-0-9.]+) bps, above ([-0-9.]+) bps of Toman inflation over the horizon$/, (_, wait, drift) => `نقد می‌ماند: انتظار حدود ${num(wait)} واحد می‌ارزد و از ${num(drift)} واحد تورم تومان در افق بیشتر است.`],
-    [/^deploy into (.+), the cheapest pure gram after the fee$/, (_, name) => `ورود به ${venue(name)}، ارزان‌ترین گرم خالص پس از کارمزد.`],
-    [/^cash does not beat inflation here \(([-0-9.]+) bps versus ([-0-9.]+) bps\)$/, (_, wait, drift) => `نقد اینجا تورم را شکست نمی‌دهد (${num(wait)} در برابر ${num(drift)}).`],
-    [/^smaller discrepancy is visible \(z=([-0-9.]+)\) but it stays inside the entry band$/, (_, z) => `اختلاف کوچک‌تر دیده می‌شود (${num(z)}) اما هنوز داخل باند ورود است و معامله نمی‌شود.`],
-    [/^BRSAPI_KEY is not set$/, () => "کلید منبع دوم تنظیم نشده است."],
+    [/^warming up \((\d+)\/(\d+)\)$/, (_, a, b) => `در حال جمع‌آوری داده (${num(a)} از ${num(b)})`],
+    [/^This is not a risk-free gap\./, () => "این اختلاف سود قطعی نیست. کارمزد، عمق بازار، زمان تسویه، عیار و تفاوت نقدی با آتی یا توکن می‌تواند فاصله را باز نگه دارد."],
+    [/^international pure-gram price is a proxy/, () => "قیمت گرم خالص جهانی از دفتر نوبیتکس نیامده و فقط برآورد است."],
+    [/^domestic 18k quote failed quality checks$/, () => "قیمت طلای ۱۸ عیار از کنترل کیفیت رد شد."],
+    [/^gram-drawdown kill switch is latched$/, () => "به‌خاطر افت موجودی طلا، خرید جدید متوقف شده است."],
+    [/^kill switch wants cash, but the domestic session is closed$/, () => "باید به نقد برگردیم، اما بازار طلای تهران بسته است."],
+    [/^cooldown after the last fill$/, () => "بعد از آخرین معامله، فاصله اجباری هنوز تمام نشده است."],
+    [/^no venue passed the session and quality gates$/, () => "هیچ بازاری هم باز است و هم قیمت قابل قبول دارد."],
+    [/^volatility scaling cut size below the floor$/, () => "به‌خاطر نوسان، اندازه معامله از حداقل مجاز کمتر شد."],
+    [/^cross-spread z=([-0-9.]+): domestic gold is rich versus international$/, (_, z) => `فاصله ${num(z)}: طلای داخل از طلای جهانی گران‌تر است.`],
+    [/^cross-spread z=([-0-9.]+): domestic gold is cheap versus international$/, (_, z) => `فاصله ${num(z)}: طلای داخل از طلای جهانی ارزان‌تر است.`],
+    [/^domestic looks cheap, but the Tehran session is closed or the quote is bad$/, () => "طلای داخل ارزان به نظر می‌رسد، اما بازار تهران بسته است یا قیمت قابل اعتماد نیست."],
+    [/^already in (.+)$/, (_, name) => `الان در ${venue(name)} هستیم.`],
+    [/^switch needs to exit (.+), and that session is closed$/, (_, names) => `برای جابه‌جایی باید از ${names.split(", ").map(venue).join("، ")} خارج شویم و آن بازار بسته است.`],
+    [/^OU half-life is ([-0-9.]+) bars$/, (_, n) => `زمان تقریبی بازگشت به میانگین ${num(n)} نوبت است.`],
+    [/^expected edge ([-0-9.]+) bps after costs, versus a ([-0-9.]+) bp margin$/, (_, edge, margin) => `صرف مورد انتظار بعد از هزینه ${num(edge)} در ده‌هزار است و حداقل لازم ${num(margin)} است.`],
+    [/^domestic looks sticky versus international gold \(beta ([-0-9.]+)\)$/, (_, beta) => `طلای داخل نسبت به طلای جهانی کند حرکت می‌کند (ضریب ${num(beta)}).`],
+    [/^mean reversion does not clear costs \(edge ([-0-9.]+) bps\)$/, (_, edge) => `برگشت به میانگین هزینه معامله را پوشش نمی‌دهد (صرف ${num(edge)}).`],
+    [/^no switch clears the cost margin; keep the current metal$/, () => "جابه‌جایی بین بازارها به‌صرفه نیست؛ همان طلا می‌ماند."],
+    [/^cash stays put: waiting is worth about ([-0-9.]+) bps, above ([-0-9.]+) bps of Toman inflation over the horizon$/, (_, wait, drift) => `نقد می‌ماند. نگه داشتن پول حدود ${num(wait)} در ده‌هزار می‌ارزد و از اثر تورم تومان در این بازه (${num(drift)}) بیشتر است.`],
+    [/^deploy into (.+), the cheapest pure gram after the fee$/, (_, name) => `ورود به ${venue(name)}؛ ارزان‌ترین گرم خالص بعد از کارمزد.`],
+    [/^cash does not beat inflation here \(([-0-9.]+) bps versus ([-0-9.]+) bps\)$/, (_, wait, drift) => `نگه داشتن نقد اینجا تورم را جبران نمی‌کند (${num(wait)} در برابر ${num(drift)}).`],
+    [/^smaller discrepancy is visible \(z=([-0-9.]+)\) but it stays inside the entry band$/, (_, z) => `اختلاف کوچک دیده می‌شود (${num(z)}) اما هنوز به حد ورود نرسیده و معامله نمی‌شود.`],
+    [/^spot gold is unavailable, so the futures print is shown and is not traded$/, () => "انس نقدی در دسترس نیست. قیمت آتی فقط نمایش داده می‌شود و با آن معامله نمی‌کنیم."],
+    [/^BRSAPI_KEY is not set$/, () => "کلید منبع بازار تنظیم نشده است."],
     [/^NAVASAN_KEY is not set$/, () => "کلید نوسان تنظیم نشده است."],
     [/^GOLDAPI_KEY is not set$/, () => "کلید قیمت جهانی تنظیم نشده است."],
     [/^METALS_DEV_KEY is not set$/, () => "کلید فلزات تنظیم نشده است."],
     [/^(\d+) quotes$/, (_, n) => `${num(n)} قیمت`],
-    [/^warming up; unspent cash stays in reserve until the spread is estimated$/, () => "در حال گرم شدن است. نقد خرج‌نشده تا برآورد شکاف در ذخیره می‌ماند."],
-    [/^domestic gold is the cheaper pure gram after fees, so buy the 18k gram\. This is not a risk-free gap\.$/, () => "طلای داخلی پس از کارمزد ارزان‌تر است، پس ۱۸ عیار بخرید. این شکاف بدون ریسک نیست."],
-    [/^domestic gold is rich versus the token after costs, so sell the 18k gram\. This is not a risk-free gap\.$/, () => "طلای داخلی پس از هزینه نسبت به توکن گران است، پس ۱۸ عیار بفروشید. این شکاف بدون ریسک نیست."],
-    [/^the token is the cheaper pure gram after fees, so buy Nobitex gold\. This is not a risk-free gap\.$/, () => "توکن پس از کارمزد ارزان‌تر است، پس طلای نوبیتکس بخرید. این شکاف بدون ریسک نیست."],
-    [/^the token is rich versus Tehran after costs, so sell it\. This is not a risk-free gap\.$/, () => "توکن پس از هزینه نسبت به تهران گران است، پس بفروشید. این شکاف بدون ریسک نیست."],
-    [/^USDT is cheaper than the free dollar by more than the Nobitex round trip, so park idle rial in USDT$/, () => "تتر از دلار آزاد بیش از هزینه رفت‌وبرگشت نوبیتکس ارزان‌تر است، پس ریال بیکار را در تتر بگذارید."],
-    [/^USDT is not cheap versus the free dollar after costs, so idle cash stays in rial$/, () => "تتر پس از هزینه از دلار آزاد ارزان نیست، پس نقد بیکار به ریال می‌ماند."],
-    [/^rial cash is spent on the cheaper metal or on USDT when that clears the cost gate$/, () => "ریال خرج فلز ارزان‌تر یا تتر می‌شود، فقط وقتی هزینه را رد کند."],
-    [/^volatility or quote quality cuts the amount that can be spent, so this share stays unspent$/, () => "نوسان یا کیفیت قیمت اندازه قابل خرج را کم می‌کند، پس این سهم خرج نمی‌شود."],
-    [/^the switch does not clear fees and the spread, so keep the metal already held$/, () => "جابه‌جایی کارمزد و اسپرد را رد نمی‌کند، پس فلز فعلی می‌ماند."],
-    [/^no capital is assigned here on this tick$/, () => "در این نوبت سرمایه‌ای اینجا نمی‌نشیند."],
-    [/^gram-drawdown kill switch wants cash$/, () => "کلید قطع افت گرم، نقد می‌خواهد."],
+    [/^warming up; unspent cash stays in reserve until the spread is estimated$/, () => "هنوز داده کافی جمع نشده است. پول خرج‌نشده تا مشخص شدن فاصله قیمت در ذخیره نقد می‌ماند."],
+    [/^domestic gold is the cheaper pure gram after fees, so buy the 18k gram\. This is not a risk-free gap\.$/, () => "بعد از کارمزد، طلای داخل ارزان‌تر است؛ پس ۱۸ عیار بخرید. این اختلاف سود قطعی نیست."],
+    [/^domestic gold is rich versus the token after costs, so sell the 18k gram\. This is not a risk-free gap\.$/, () => "بعد از هزینه، طلای داخل از توکن گران‌تر است؛ پس ۱۸ عیار بفروشید. این اختلاف سود قطعی نیست."],
+    [/^the token is the cheaper pure gram after fees, so buy Nobitex gold\. This is not a risk-free gap\.$/, () => "بعد از کارمزد، توکن ارزان‌تر است؛ پس طلای نوبیتکس بخرید. این اختلاف سود قطعی نیست."],
+    [/^the token is rich versus Tehran after costs, so sell it\. This is not a risk-free gap\.$/, () => "بعد از هزینه، توکن از طلای تهران گران‌تر است؛ پس بفروشید. این اختلاف سود قطعی نیست."],
+    [/^USDT is cheaper than the free dollar by more than the Nobitex round trip, so park idle rial in USDT$/, () => "تتر از دلار آزاد بیش از هزینه رفت‌وبرگشت نوبیتکس ارزان‌تر است؛ پس ریال بیکار را به تتر تبدیل کنید."],
+    [/^USDT is not cheap versus the free dollar after costs, so idle cash stays in rial$/, () => "بعد از هزینه، تتر از دلار آزاد ارزان‌تر نیست؛ پس پول بیکار ریال می‌ماند."],
+    [/^rial cash is spent on the cheaper metal or on USDT when that clears the cost gate$/, () => "ریال فقط وقتی خرج طلای ارزان‌تر یا تتر می‌شود که هزینه معامله را پوشش بدهد."],
+    [/^volatility or quote quality cuts the amount that can be spent, so this share stays unspent$/, () => "نوسان یا کیفیت قیمت، مبلغ قابل معامله را کم کرده است؛ این بخش خرج نمی‌شود."],
+    [/^the switch does not clear fees and the spread, so keep the metal already held$/, () => "جابه‌جایی، کارمزد و اختلاف خریدوفروش را پوشش نمی‌دهد؛ طلای فعلی می‌ماند."],
+    [/^no capital is assigned here on this tick$/, () => "در این نوبت پولی به این بخش نمی‌رسد."],
+    [/^gram-drawdown kill switch wants cash$/, () => "به‌خاطر افت موجودی طلا، باید به نقد برگردیم."],
     [/^keep the current mix$/, () => "ترکیب فعلی می‌ماند."],
-    [/^volatility is not estimated yet; the gram drawdown gate is ([0-9.]+)%$/, (_, n) => `نوسان هنوز برآورد نشده است. دروازه افت گرم ${num(n)} درصد است.`],
-    [/^spread volatility ([0-9.]+) versus a ([0-9.]+) target; gram drawdown gate ([0-9.]+)%$/, (_, vol, target, gate) => `نوسان شکاف ${num(vol)} در برابر هدف ${num(target)} است. دروازه افت گرم ${num(gate)} درصد است.`],
-    [/^change when z crosses back inside ±([0-9.]+), or the edge falls under the ([0-9.]+) bp margin$/, (_, z, margin) => `وقتی امتیاز شکاف به داخل ±${num(z)} برگردد، یا لبه از حاشیه ${num(margin)} واحد کمتر شود، توصیه عوض می‌شود.`],
+    [/^volatility is not estimated yet; the gram drawdown gate is ([0-9.]+)%$/, (_, n) => `نوسان هنوز برآورد نشده است. اگر موجودی طلا ${num(n)} درصد افت کند، خرید متوقف می‌شود.`],
+    [/^spread volatility ([0-9.]+) versus a ([0-9.]+) target; gram drawdown gate ([0-9.]+)%$/, (_, vol, target, gate) => `نوسان فاصله ${num(vol)} است و هدف ${num(target)} است. اگر موجودی طلا ${num(gate)} درصد افت کند، خرید متوقف می‌شود.`],
+    [/^change when z crosses back inside ±([0-9.]+), or the edge falls under the ([0-9.]+) bp margin$/, (_, z, margin) => `اگر نمره فاصله به داخل ±${num(z)} برگردد، یا صرف از ${num(margin)} در ده‌هزار کمتر شود، توصیه عوض می‌شود.`],
   ];
   for (const [pattern, render] of rules) {
     const found = String(text).match(pattern);
@@ -207,8 +210,9 @@ function line(label, data, color, extra = {}) {
   return { label, data, borderColor: color, pointRadius: 0, tension: 0.15, borderWidth: 1.6, ...extra };
 }
 
-function tile(label, value) {
-  return `<div class="kpi"><span>${esc(label)}</span><strong dir="ltr">${esc(value)}</strong></div>`;
+function tile(label, value, note) {
+  const extra = note ? `<em>${esc(note)}</em>` : "";
+  return `<div class="kpi"><span>${esc(label)}</span><strong dir="ltr">${esc(value)}</strong>${extra}</div>`;
 }
 
 function legend() {
@@ -259,17 +263,29 @@ function coreQuality(flags) {
   return "نامشخص";
 }
 
-function statusHtml(row) {
+function spotNote(row) {
+  const names = String(row.xau_source || "").split(",").map((name) => PROVIDERS[name.trim()] || name.trim()).filter(Boolean);
+  const kind = row.basis === "futures" ? "آتی، نه نقدی" : "نقدی";
+  const fresh = FRESH[row.xau_freshness] || "";
+  const stamp = row.xau_quote_ts ? when(row.xau_quote_ts) : "";
+  return [kind, names.join("، "), fresh, stamp].filter(Boolean).join(" · ");
+}
+
+function statusHtml(row, storage) {
   if (!row || !row.ts) return chip("هنوز قیمتی نرسیده است");
   const quality = coreQuality(row.quality);
   const chips = [
-    chip(row.in_tehran_hours ? "نشست تهران باز است" : "نشست تهران بسته است", row.in_tehran_hours ? "ok" : ""),
-    chip(`نگهداری در ${bookPlace(row)}`),
-    chip(`کیفیت قیمت ${quality}`, quality === "نامعتبر" ? "bad" : quality === "سالم" ? "ok" : ""),
+    chip(row.in_tehran_hours ? "بازار تهران باز است" : "بازار تهران بسته است", row.in_tehran_hours ? "ok" : ""),
+    chip(`موقعیت: ${bookPlace(row)}`),
+    chip(
+      quality === "سالم" ? "قیمت‌ها تأیید شد" : quality === "نامعتبر" ? "قیمت نامعتبر است" : quality === "یک منبع" ? "قیمت از یک منبع" : "کیفیت قیمت مشخص نیست",
+      quality === "نامعتبر" ? "bad" : quality === "سالم" ? "ok" : "",
+    ),
   ];
-  if (row.half_life != null) chips.push(chip(`نیمه‌عمر ${fmt(row.half_life, 1)} کندل`));
-  if (row.killed) chips.push(chip("کلید قطع گرم فعال است", "bad"));
+  if (row.half_life != null) chips.push(chip(`بازگشت تقریبی ${fmt(row.half_life, 1)} نوبت`));
+  if (row.killed) chips.push(chip("خرید به‌خاطر افت طلا متوقف است", "bad"));
   if (BASIS[row.basis]) chips.push(chip(BASIS[row.basis]));
+  if (storage) chips.push(chip(storage.durable ? "ذخیره پایدار" : "ذخیره محلی", storage.ok ? "ok" : "bad"));
   return chips.join("");
 }
 
@@ -284,7 +300,7 @@ function renderAllocation(rows) {
   const host = document.getElementById("alloc");
   if (!host) return;
   if (!rows.length) {
-    host.innerHTML = "<h2>تخصیص سرمایه</h2><p class=\"empty\">هنوز سرمایه‌ای برای تقسیم نیست.</p>";
+    host.innerHTML = "<h2>تقسیم سرمایه</h2><p class=\"empty\">هنوز سرمایه‌ای برای تقسیم نیست.</p>";
     return;
   }
   const bar = rows.map((row) => `<i class="bar-${esc(row.bucket)}" style="width:${Math.max(0, Number(row.weight) || 0) * 100}%"></i>`).join("");
@@ -300,8 +316,8 @@ function renderAllocation(rows) {
       <td>${reasonHtml(row.trigger || "")}</td>
       <td>${reasonHtml(row.reason || "")}</td>
     </tr>`).join("");
-  host.innerHTML = `<h2>تخصیص سرمایه</h2><div class="alloc-bar">${bar}</div><div class="table-scroll"><table>
-    <tr><th>دارایی</th><th>تصمیم</th><th>سهم</th><th>مبلغ، تومان</th><th>ورود</th><th>خروج</th><th>لبه</th><th>ریسک</th><th>شرط تغییر</th><th>دلیل</th></tr>
+  host.innerHTML = `<h2>تقسیم سرمایه</h2><div class="alloc-bar">${bar}</div><div class="table-scroll"><table>
+    <tr><th>دارایی</th><th>تصمیم</th><th>سهم</th><th>مبلغ، تومان</th><th>ورود</th><th>خروج</th><th>صرف</th><th>ریسک</th><th>شرط تغییر</th><th>دلیل</th></tr>
     ${table}</table></div>`;
 }
 
@@ -309,37 +325,37 @@ function render(body) {
   const k = body.kpis || {};
   const banner = document.getElementById("banner");
   if (body.origin === "synthetic") {
-    banner.textContent = "داده ساختگی. این مسیر برای بازدید دفتر ساخته شده و قیمت زنده نیست.";
+    banner.textContent = "این اعداد نمونه هستند و قیمت زنده بازار نیستند.";
     banner.classList.remove("hidden");
   } else if (body.origin === "history") {
-    banner.textContent = "بازپخش تاریخچه واقعی. پر شدن سفارش روی کندل بعد کاغذی است و دفتر زنده نیست.";
+    banner.textContent = "بازپخش تاریخچه واقعی. سفارش کاغذی در کندل بعد بررسی می‌شود.";
     banner.classList.remove("hidden");
   } else if (body.origin === "live") {
-    banner.textContent = "دفتر کاغذی زنده. سفارش تا نوبت بعد پر نمی‌شود و اختلاف قیمت بدون ریسک نیست.";
+    banner.textContent = "دفتر آزمایشی با قیمت زنده. سفارش در نوبت بعد بررسی می‌شود و اختلاف قیمت سود قطعی نیست.";
     banner.classList.remove("hidden");
   } else {
     banner.classList.add("hidden");
   }
-  document.getElementById("clock").textContent = k.ts ? when(k.ts) : "هنوز قیمتی نرسیده است";
-  document.getElementById("status").innerHTML = statusHtml(k);
+  document.getElementById("clock").textContent = k.ts ? when(k.ts) : "منتظر اولین قیمت";
+  document.getElementById("status").innerHTML = statusHtml(k, body.storage);
   document.getElementById("quotes").innerHTML = [
     tile("طلای ۱۸ عیار، تومان هر گرم", fmt(k.gold_18k, 0)),
     tile("تتر، تومان", fmt(k.usdt, 0)),
-    tile("طلای جهانی، دلار هر اونس", fmt(k.xau_usd, 2)),
-    tile("پکس‌گلد نوبیتکس، تتر", fmt(k.paxg_usdt, 2)),
-    tile("پکس‌گلد نوبیتکس، تومان", fmt(k.paxg_toman, 0)),
-    tile("ارزش منصفانه ۱۸ عیار", fmt(k.fair_free, 0)),
+    tile("انس جهانی نقدی، دلار", fmt(k.xau_usd, 2), spotNote(k)),
+    tile("پکس‌گلد، توکن نوبیتکس، تتر", fmt(k.paxg_usdt, 2), "قیمت توکن، جدا از انس نقدی"),
+    tile("پکس‌گلد، توکن نوبیتکس، تومان", fmt(k.paxg_toman, 0), "قابل معامله در نوبیتکس"),
+    tile("ارزش منصفانه ۱۸ عیار، تومان", fmt(k.fair_free, 0), k.basis === "futures" ? "چون انس نقدی نیست، این عدد از آتی آمده" : ""),
   ].join("");
   document.getElementById("kpis").innerHTML = [
-    tile("گرم خالص", fmt(k.pure_grams, 4)),
+    tile("طلای خالص، گرم", fmt(k.pure_grams, 4)),
     tile("نقد، تومان", fmt(k.cash, 0)),
-    tile("گرم ۱۸ عیار", fmt(k.gold_18k, 0)),
+    tile("قیمت ۱۸ عیار، تومان", fmt(k.gold_18k, 0)),
     tile("ارزش منصفانه با دلار آزاد", fmt(k.fair_free, 0)),
-    tile("حباب نسبت به دلار آزاد", k.bubble_free_pct == null ? "—" : fmt(k.bubble_free_pct, 2) + "٪"),
-    tile("امتیاز شکاف", fmt(k.z, 2)),
-    tile("امتیاز فرصت", fmt(body.score, 1)),
-    tile("سیگنال", ACTIONS[k.signal_action] || "—"),
-    tile("لبه، ده هزارم", fmt(k.edge_bps, 1)),
+    tile("اختلاف با ارزش منصفانه", k.bubble_free_pct == null ? "—" : fmt(k.bubble_free_pct, 2) + "٪"),
+    tile("نمره فاصله از میانگین", fmt(k.z, 2)),
+    tile("امتیاز موقعیت", fmt(body.score, 1)),
+    tile("تصمیم", ACTIONS[k.signal_action] || "—"),
+    tile("صرف احتمالی", fmt(k.edge_bps, 1)),
   ].join("");
   renderAllocation(k.allocation || []);
 
@@ -366,10 +382,10 @@ function render(body) {
     data: {
       labels,
       datasets: [
-        line("شکاف", s.x, "#e6c36a"),
+        line("فاصله", s.x, "#e6c36a"),
         line("میانگین", s.x_mean, "#a39880", { borderDash: [4, 4] }),
-        line("باند بالا", s.x_upper, "#5c5344"),
-        line("باند پایین", s.x_lower, "#5c5344"),
+        line("سقف", s.x_upper, "#5c5344"),
+        line("کف", s.x_lower, "#5c5344"),
       ],
     },
     options: { plugins: { legend: legend(), tooltip: tip() }, interaction: { mode: "index", intersect: false }, scales },
@@ -389,16 +405,16 @@ function render(body) {
 
   const signals = body.signals || [];
   document.getElementById("signals").innerHTML = signals.length
-    ? `<table><tr><th>زمان</th><th>تصمیم</th><th>لبه</th><th>دلیل</th></tr>${signals
+    ? `<table><tr><th>زمان</th><th>تصمیم</th><th>صرف</th><th>دلیل</th></tr>${signals
         .map((row) => `<tr><td class="when">${esc(when(row.ts))}</td><td class="${esc((row.action || "").toLowerCase())}">${esc(ACTIONS[row.action] || row.action)}</td><td dir="ltr">${fmt(row.expected_edge_bps, 1)}</td><td>${(row.reasons || []).slice(0, 2).map(reasonHtml).join(" ")}</td></tr>`)
         .join("")}</table>`
     : '<p class="empty">هنوز سیگنالی ثبت نشده است.</p>';
   const trades = body.trades || [];
   document.getElementById("trades").innerHTML = trades.length
-    ? `<table><tr><th>زمان</th><th>سمت</th><th>مقدار</th><th>قیمت</th></tr>${trades
+    ? `<table><tr><th>زمان</th><th>طرف</th><th>مقدار</th><th>قیمت</th></tr>${trades
         .map((row) => `<tr><td class="when">${esc(when(row.ts))}</td><td class="${esc(row.side)}">${esc(SIDES[row.side] || row.side)} ${esc(venue(row.instrument))}</td><td dir="ltr">${fmt(row.qty, 4)}</td><td dir="ltr">${fmt(row.price, 0)}</td></tr>`)
         .join("")}</table>`
-    : '<p class="empty">هنوز معامله‌ای پر نشده است. سیگنال تا نوبت بعد منتظر می‌ماند.</p>';
+    : '<p class="empty">هنوز معامله‌ای انجام نشده است. سفارش کاغذی در نوبت بعد بررسی می‌شود.</p>';
   const providers = body.providers || [];
   document.getElementById("providers").innerHTML = providers.length
     ? `<table><tr><th>نام</th><th>وضعیت</th></tr>${providers
@@ -407,7 +423,7 @@ function render(body) {
           return `<tr><td>${esc(PROVIDERS[row.name] || row.name)}</td><td class="${esc(row.state)}">${esc(STATES[row.state] || row.state)}${lag}<br><span class="empty">${reasonHtml(row.detail || "")}</span></td></tr>`;
         })
         .join("")}</table>`
-    : '<p class="empty">هنوز هیچ منبعی گزارش نداده است.</p>';
+    : '<p class="empty">هنوز منبعی گزارش نداده است.</p>';
 }
 
 let seen = "";
@@ -417,7 +433,7 @@ async function refresh() {
   try {
     const response = await fetch("/api/dashboard");
     if (response.status === 429) {
-      banner.textContent = "درخواست بیش از حد است. کمی بعد دوباره تلاش کنید.";
+      banner.textContent = "درخواست‌ها زیاد شده است. چند لحظه دیگر دوباره تلاش کنید.";
       banner.classList.remove("hidden");
       return;
     }
@@ -428,7 +444,7 @@ async function refresh() {
     seen = key;
     render(body);
   } catch (err) {
-    banner.textContent = "ارتباط با دفتر قطع شد. دوباره تلاش می‌شود.";
+    banner.textContent = "اتصال قطع شد. دوباره تلاش می‌کنیم.";
     banner.classList.remove("hidden");
   }
 }

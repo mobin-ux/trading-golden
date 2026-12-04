@@ -44,6 +44,37 @@ def test_jump_and_crossed_quotes_are_dropped(settings):
     assert any("stale" in note for note in notes)
 
 
+def test_paxg_is_not_used_as_the_spot_price(settings):
+    now = datetime(2026, 12, 4, 12, tzinfo=timezone.utc)
+    token = RawQuote("paxg_usdt", "binance", "USD", now, bid=3700, ask=3702, last=3701, basis="paxg_proxy")
+    state = MarketBook(settings).build([token], now)["xau_usd"]
+    assert state.mid is None
+    assert state.quality == "bad"
+
+
+def test_spot_sources_agree_and_a_futures_print_stays_out(settings):
+    now = datetime(2026, 12, 4, 12, tzinfo=timezone.utc)
+    primary = RawQuote("xau_usd", "swissquote", "USD", now, bid=3786, ask=3787)
+    second = RawQuote("xau_usd", "goldspot", "USD", now, last=3787.2)
+    futures = RawQuote("xau_usd", "yahoo", "USD", now, last=3900, basis="futures")
+    wild = RawQuote("xau_usd", "goldapi", "USD", now, last=5000)
+    state = MarketBook(settings).build([primary, second, futures, wild], now)["xau_usd"]
+    assert state.basis is None
+    assert state.mid is not None and 3786 < state.mid < 3788
+    assert "yahoo" not in state.sources
+    assert "goldapi" not in state.sources
+    assert "swissquote" in state.sources and "goldspot" in state.sources
+
+
+def test_futures_is_only_a_labelled_fallback(settings):
+    now = datetime(2026, 12, 4, 12, tzinfo=timezone.utc)
+    futures = RawQuote("xau_usd", "yahoo", "USD", now, last=3900, basis="futures")
+    state = MarketBook(settings).build([futures], now)["xau_usd"]
+    assert state.mid == 3900
+    assert state.basis == "futures"
+    assert state.quality == "degraded"
+
+
 def test_missing_18k_falls_back_to_mesghal(settings):
     now = datetime(2026, 12, 4, 12, tzinfo=timezone.utc)
     mesghal = 116_246_000.0

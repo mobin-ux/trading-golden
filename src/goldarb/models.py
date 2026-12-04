@@ -132,6 +132,8 @@ class Observation:
     synthetic: bool = False
     basis: str | None = None
     bar_seconds: int = 86400
+    xau_sources: tuple[str, ...] = ()
+    xau_quote_ts: datetime | None = None
 
 
 @dataclass(frozen=True)

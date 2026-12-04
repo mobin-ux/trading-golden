@@ -202,6 +202,12 @@ def decide(
         reasons.append("cooldown after the last fill")
         return _signal("HOLD", (), feat, obs, settings, 0.0, reasons, obs.ts)
 
+    if obs.basis == "futures" and feat.x_proxy:
+        reasons.append("spot gold is unavailable, so the futures print is shown and is not traded")
+        if held:
+            return _signal("HOLD", (), feat, obs, settings, 0.0, reasons, obs.ts)
+        return _signal("WAIT", (), feat, obs, settings, 0.0, reasons, obs.ts)
+
     venues = available_venues(obs)
     if not venues:
         reasons.append("no venue passed the session and quality gates")

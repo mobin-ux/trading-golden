@@ -95,6 +95,7 @@ def create_app(repo: Repository, rate_per_minute: int = 120, refresh=None) -> Fa
             "signals": repo.signals(25),
             "trades": repo.trades(25),
             "providers": repo.provider_rows(),
+            "storage": repo.status() if hasattr(repo, "status") else None,
         }
 
     @app.get("/api/health")

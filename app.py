@@ -10,7 +10,7 @@ from pathlib import Path
 
 from goldarb.config import load_settings
 from goldarb.session import Session
-from goldarb.storage.sqlite_repo import Repository
+from goldarb.storage import open_repository
 from goldarb.web.app import create_app
 
 log = logging.getLogger("goldarb.hosted")
@@ -47,7 +47,7 @@ def _stale(session: Session) -> bool:
 
 def build_app() -> object:
     settings = load_settings()
-    session = Session(settings, Repository(database_path()))
+    session = Session(settings, open_repository(database_path()))
     lock = asyncio.Lock()
 
     async def refresh() -> None:

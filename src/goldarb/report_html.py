@@ -59,9 +59,9 @@ def render_report(result, benchmarks: dict, trials: int, path: Path, title: str)
         rows.append((f"خرید و نگهداری {labels.get(name, name)}، گرم خالص", f"{grams:.6f}"))
     banner = ""
     if result.origin == "synthetic":
-        banner = '<p class="banner">داده ساختگی. این مسیر تولید شده است و مشاهده بازار نیست.</p>'
+        banner = '<p class="banner">این اعداد نمونه هستند و مشاهده بازار نیستند.</p>'
     elif result.origin == "history":
-        banner = '<p class="banner">بازپخش تاریخچه واقعی. پر شدن سفارش روی کندل بعد شبیه‌سازی شده و دفتر زنده نیست.</p>'
+        banner = '<p class="banner">بازپخش تاریخچه واقعی. سفارش کاغذی در کندل بعد بررسی می‌شود.</p>'
     table = "".join(
         f"<tr><th>{html.escape(key)}</th><td>{html.escape(persian_digits(value))}</td></tr>" for key, value in rows
     )

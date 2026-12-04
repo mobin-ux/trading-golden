@@ -51,15 +51,15 @@ def build_app() -> object:
     lock = asyncio.Lock()
 
     async def refresh() -> None:
-        if not _stale(session):
-            return
-        async with lock:
+        try:
             if not _stale(session):
                 return
-            try:
+            async with lock:
+                if not _stale(session):
+                    return
                 await session.fetch_once()
-            except Exception:
-                log.exception("live refresh failed")
+        except Exception as exc:
+            log.error("live refresh failed (%s)", type(exc).__name__)
 
     return create_app(session.repo, refresh=refresh)
 

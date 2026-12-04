@@ -6,6 +6,7 @@ import json
 import os
 import threading
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 
 from goldarb.config import ROOT
@@ -16,6 +17,34 @@ from goldarb.storage.sqlite_repo import BACKUP_KEEP
 
 def _statements(text: str) -> list[str]:
     return [part.strip() for part in text.split(";") if part.strip()]
+
+
+def migration_files() -> list[Path]:
+    """The SQL files travel with the project. An installed package may not sit next to them."""
+    candidates = [
+        Path.cwd() / "migrations",
+        Path(__file__).resolve().parents[3] / "migrations",
+        ROOT / "migrations",
+    ]
+    for folder in candidates:
+        files = sorted(folder.glob("*.sql")) if folder.is_dir() else []
+        if files:
+            return files
+    return []
+
+
+def connect(dsn: str):
+    import psycopg
+    from psycopg.rows import dict_row
+
+    # prepare_threshold=None keeps a transaction pooler from reusing a dead prepared statement.
+    return psycopg.connect(
+        dsn,
+        autocommit=True,
+        row_factory=dict_row,
+        prepare_threshold=None,
+        connect_timeout=5,
+    )
 
 
 class PostgresRepository:
@@ -31,21 +60,25 @@ class PostgresRepository:
         self.migrate()
 
     def _conn(self):
-        import psycopg
-        from psycopg.rows import dict_row
-
-        if self._connection is None or self._connection.closed:
-            self._connection = psycopg.connect(self._dsn, autocommit=True, row_factory=dict_row)
+        if self._connection is not None and not self._connection.closed:
+            try:
+                self._connection.execute("select 1")
+                return self._connection
+            except Exception:
+                try:
+                    self._connection.close()
+                except Exception:
+                    pass
+                self._connection = None
+        self._connection = connect(self._dsn)
         return self._connection
 
     def migrate(self) -> None:
-        import psycopg
-        from psycopg.rows import dict_row
-
         direct = os.environ.get("DATABASE_URL_UNPOOLED", "").strip() or self._dsn
-        with psycopg.connect(direct, autocommit=True, row_factory=dict_row) as conn:
-            conn.execute("select pg_advisory_lock(7272741)")
-            try:
+        conn = connect(direct)
+        try:
+            with conn.transaction():
+                conn.execute("select pg_advisory_xact_lock(7272741)")
                 conn.execute(
                     """create table if not exists schema_migrations (
                         name text primary key,
@@ -53,18 +86,20 @@ class PostgresRepository:
                     )"""
                 )
                 done = {row["name"] for row in conn.execute("select name from schema_migrations").fetchall()}
-                for path in sorted((ROOT / "migrations").glob("*.sql")):
+                files = migration_files()
+                if not files:
+                    raise RuntimeError("migration files are missing")
+                for path in files:
                     if path.name in done:
                         continue
-                    with conn.transaction():
-                        for statement in _statements(path.read_text(encoding="utf-8")):
-                            lowered = statement.lower()
-                            if any(token in lowered for token in ("drop table", "drop column", "truncate", "delete from")):
-                                raise RuntimeError(f"refusing destructive statement in {path.name}")
-                            conn.execute(statement)
-                        conn.execute("insert into schema_migrations (name) values (%s)", (path.name,))
-            finally:
-                conn.execute("select pg_advisory_unlock(7272741)")
+                    for statement in _statements(path.read_text(encoding="utf-8")):
+                        lowered = statement.lower()
+                        if any(token in lowered for token in ("drop table", "drop column", "truncate", "delete from")):
+                            raise RuntimeError(f"refusing destructive statement in {path.name}")
+                        conn.execute(statement)
+                    conn.execute("insert into schema_migrations (name) values (%s)", (path.name,))
+        finally:
+            conn.close()
 
     def clear(self) -> None:
         if os.environ.get("GOLDARB_ALLOW_RESET") != "1":

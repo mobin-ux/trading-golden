@@ -51,6 +51,20 @@ class HttpJson:
         self.retries = max(1, retries)
 
     async def get_json(self, url: str, headers: dict[str, str] | None = None, params: dict | None = None) -> tuple[object, float]:
+        body, latency = await self._get(url, headers=headers, params=params)
+        return body, latency
+
+    async def get_text(self, url: str, headers: dict[str, str] | None = None, params: dict | None = None) -> tuple[str, float]:
+        body, latency = await self._get(url, headers=headers, params=params, as_json=False)
+        return str(body), latency
+
+    async def _get(
+        self,
+        url: str,
+        headers: dict[str, str] | None = None,
+        params: dict | None = None,
+        as_json: bool = True,
+    ) -> tuple[object, float]:
         now = datetime.now(timezone.utc)
         if not self.breaker.allow(now):
             raise RuntimeError("circuit open")
@@ -61,7 +75,7 @@ class HttpJson:
                 async with httpx.AsyncClient(proxy=self.proxy, timeout=self.timeout, follow_redirects=True) as client:
                     response = await client.get(url, headers=headers, params=params)
                     response.raise_for_status()
-                    payload = response.json()
+                    payload = response.json() if as_json else response.text
                 self.breaker.success()
                 return payload, (time.perf_counter() - started) * 1000
             except Exception as exc:  # network, HTTP, JSON

@@ -10,6 +10,7 @@ from goldarb.models import ProviderStatus, RawQuote
 from goldarb.parsers.brsapi import parse_brsapi
 from goldarb.parsers.navasan import parse_navasan
 from goldarb.parsers.nobitex import parse_nobitex_orderbook, parse_nobitex_stats
+from goldarb.parsers.tabangohar import parse_tabangohar_html, parse_tabangohar_live
 from goldarb.parsers.tgju import parse_tgju
 from goldarb.parsers.xau import parse_binance_bookticker, parse_goldapi, parse_metalsdev, parse_swissquote, parse_yahoo_chart
 from goldarb.providers.http import CircuitBreaker, HttpJson
@@ -76,6 +77,7 @@ class ProviderHub:
 
     async def fetch_all(self) -> tuple[list[RawQuote], dict[str, ProviderStatus]]:
         batches = [
+            self.tabangohar(),
             self.tgju(),
             self.brsapi(),
             self.navasan(),
@@ -91,6 +93,28 @@ class ProviderHub:
             found, _status = await batch
             quotes.extend(found)
         return quotes, dict(self.status)
+
+    async def tabangohar(self):
+        async def run():
+            cfg = self.settings.providers["tabangohar"]
+            client = self._client("tabangohar")
+            headers = {"User-Agent": "Mozilla/5.0 goldarb/0.1", "Accept": "application/json, text/html"}
+            quote = None
+            latency = 0.0
+            try:
+                payload, latency = await client.get_json(cfg["live_url"], headers=headers)
+                quote = parse_tabangohar_live(payload)
+            except Exception:
+                quote = None
+            if quote is None:
+                html, extra = await client.get_text(cfg["url"], headers={**headers, "Accept": "text/html"})
+                quote = parse_tabangohar_html(html)
+                latency += extra
+            if quote is None:
+                raise RuntimeError("tabangohar price missing")
+            return [quote], latency
+
+        return await self._run("tabangohar", run())
 
     async def tgju(self):
         async def run():

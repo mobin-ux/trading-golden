@@ -68,6 +68,14 @@ validation:
     xau_usd: {min: 1500, max: 8000, warn_seconds: 180, stale_seconds: 1800, jump_log: 0.10}
 
 providers:
+  tabangohar:
+    enabled: true
+    url: https://tabangohar.com/
+    # The page copies field c from this file into #gram18_price_now every 20s.
+    live_url: https://tabangohar.com/GheymatKhan/prices_in_table.html
+    proxy: null
+    timeout_seconds: 12
+    retries: 2
   tgju:
     enabled: true
     url: https://call1.tgju.org/ajax.json

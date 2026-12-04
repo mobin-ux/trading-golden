@@ -77,7 +77,15 @@ const ACTIONS = { BUY: "خرید", SELL: "فروش", HOLD: "نگهداری", WAI
 const SIDES = { buy: "خرید", sell: "فروش" };
 const VENUES = { gold_18k: "طلای ۱۸ عیار", paxg: "پکس‌گلد", xaut: "تتر گلد", usdt: "تتر" };
 const STATES = { ok: "سالم", error: "خطا", skipped: "متوقف", open: "قطع", closed: "بسته", half_open: "نیمه‌باز" };
+const BUCKETS = {
+  gold_18k: "طلای ۱۸ عیار ایران",
+  intl: "طلای جهانی در نوبیتکس",
+  usdt: "تتر",
+  irt: "ریال",
+  reserve: "ذخیره معامله‌نشده",
+};
 const PROVIDERS = {
+  tabangohar: "تابان‌گهر",
   tgju: "تی‌جی‌جی‌یو",
   brsapi: "برس‌ای‌پی‌آی",
   navasan: "نوسان",
@@ -124,6 +132,22 @@ function reason(text) {
     [/^GOLDAPI_KEY is not set$/, () => "کلید قیمت جهانی تنظیم نشده است."],
     [/^METALS_DEV_KEY is not set$/, () => "کلید فلزات تنظیم نشده است."],
     [/^(\d+) quotes$/, (_, n) => `${num(n)} قیمت`],
+    [/^warming up; unspent cash stays in reserve until the spread is estimated$/, () => "در حال گرم شدن است. نقد خرج‌نشده تا برآورد شکاف در ذخیره می‌ماند."],
+    [/^domestic gold is the cheaper pure gram after fees, so buy the 18k gram\. This is not a risk-free gap\.$/, () => "طلای داخلی پس از کارمزد ارزان‌تر است، پس ۱۸ عیار بخرید. این شکاف بدون ریسک نیست."],
+    [/^domestic gold is rich versus the token after costs, so sell the 18k gram\. This is not a risk-free gap\.$/, () => "طلای داخلی پس از هزینه نسبت به توکن گران است، پس ۱۸ عیار بفروشید. این شکاف بدون ریسک نیست."],
+    [/^the token is the cheaper pure gram after fees, so buy Nobitex gold\. This is not a risk-free gap\.$/, () => "توکن پس از کارمزد ارزان‌تر است، پس طلای نوبیتکس بخرید. این شکاف بدون ریسک نیست."],
+    [/^the token is rich versus Tehran after costs, so sell it\. This is not a risk-free gap\.$/, () => "توکن پس از هزینه نسبت به تهران گران است، پس بفروشید. این شکاف بدون ریسک نیست."],
+    [/^USDT is cheaper than the free dollar by more than the Nobitex round trip, so park idle rial in USDT$/, () => "تتر از دلار آزاد بیش از هزینه رفت‌وبرگشت نوبیتکس ارزان‌تر است، پس ریال بیکار را در تتر بگذارید."],
+    [/^USDT is not cheap versus the free dollar after costs, so idle cash stays in rial$/, () => "تتر پس از هزینه از دلار آزاد ارزان نیست، پس نقد بیکار به ریال می‌ماند."],
+    [/^rial cash is spent on the cheaper metal or on USDT when that clears the cost gate$/, () => "ریال خرج فلز ارزان‌تر یا تتر می‌شود، فقط وقتی هزینه را رد کند."],
+    [/^volatility or quote quality cuts the amount that can be spent, so this share stays unspent$/, () => "نوسان یا کیفیت قیمت اندازه قابل خرج را کم می‌کند، پس این سهم خرج نمی‌شود."],
+    [/^the switch does not clear fees and the spread, so keep the metal already held$/, () => "جابه‌جایی کارمزد و اسپرد را رد نمی‌کند، پس فلز فعلی می‌ماند."],
+    [/^no capital is assigned here on this tick$/, () => "در این نوبت سرمایه‌ای اینجا نمی‌نشیند."],
+    [/^gram-drawdown kill switch wants cash$/, () => "کلید قطع افت گرم، نقد می‌خواهد."],
+    [/^keep the current mix$/, () => "ترکیب فعلی می‌ماند."],
+    [/^volatility is not estimated yet; the gram drawdown gate is ([0-9.]+)%$/, (_, n) => `نوسان هنوز برآورد نشده است. دروازه افت گرم ${num(n)} درصد است.`],
+    [/^spread volatility ([0-9.]+) versus a ([0-9.]+) target; gram drawdown gate ([0-9.]+)%$/, (_, vol, target, gate) => `نوسان شکاف ${num(vol)} در برابر هدف ${num(target)} است. دروازه افت گرم ${num(gate)} درصد است.`],
+    [/^change when z crosses back inside ±([0-9.]+), or the edge falls under the ([0-9.]+) bp margin$/, (_, z, margin) => `وقتی امتیاز شکاف به داخل ±${num(z)} برگردد، یا لبه از حاشیه ${num(margin)} واحد کمتر شود، توصیه عوض می‌شود.`],
   ];
   for (const [pattern, render] of rules) {
     const found = String(text).match(pattern);
@@ -249,6 +273,38 @@ function statusHtml(row) {
   return chips.join("");
 }
 
+function px(value) {
+  if (value == null || value === "") return "—";
+  const n = Number(value);
+  if (!Number.isFinite(n)) return "—";
+  return fmt(n, Math.abs(n) >= 100 ? 0 : 2);
+}
+
+function renderAllocation(rows) {
+  const host = document.getElementById("alloc");
+  if (!host) return;
+  if (!rows.length) {
+    host.innerHTML = "<h2>تخصیص سرمایه</h2><p class=\"empty\">هنوز سرمایه‌ای برای تقسیم نیست.</p>";
+    return;
+  }
+  const bar = rows.map((row) => `<i class="bar-${esc(row.bucket)}" style="width:${Math.max(0, Number(row.weight) || 0) * 100}%"></i>`).join("");
+  const table = rows.map((row) => `<tr>
+      <td>${esc(BUCKETS[row.bucket] || row.bucket)}</td>
+      <td class="${esc(row.action)}">${esc(ACTIONS[String(row.action || "").toUpperCase()] || SIDES[row.action] || row.action)}</td>
+      <td dir="ltr">${fmt((Number(row.weight) || 0) * 100, 1)}٪</td>
+      <td dir="ltr">${fmt(row.amount_toman, 0)}</td>
+      <td dir="ltr">${px(row.entry)}</td>
+      <td dir="ltr">${px(row.exit)}</td>
+      <td dir="ltr">${fmt(row.edge_bps, 1)}</td>
+      <td>${reasonHtml(row.risk || "")}</td>
+      <td>${reasonHtml(row.trigger || "")}</td>
+      <td>${reasonHtml(row.reason || "")}</td>
+    </tr>`).join("");
+  host.innerHTML = `<h2>تخصیص سرمایه</h2><div class="alloc-bar">${bar}</div><div class="table-scroll"><table>
+    <tr><th>دارایی</th><th>تصمیم</th><th>سهم</th><th>مبلغ، تومان</th><th>ورود</th><th>خروج</th><th>لبه</th><th>ریسک</th><th>شرط تغییر</th><th>دلیل</th></tr>
+    ${table}</table></div>`;
+}
+
 function render(body) {
   const k = body.kpis || {};
   const banner = document.getElementById("banner");
@@ -266,6 +322,14 @@ function render(body) {
   }
   document.getElementById("clock").textContent = k.ts ? when(k.ts) : "هنوز قیمتی نرسیده است";
   document.getElementById("status").innerHTML = statusHtml(k);
+  document.getElementById("quotes").innerHTML = [
+    tile("طلای ۱۸ عیار، تومان هر گرم", fmt(k.gold_18k, 0)),
+    tile("تتر، تومان", fmt(k.usdt, 0)),
+    tile("طلای جهانی، دلار هر اونس", fmt(k.xau_usd, 2)),
+    tile("پکس‌گلد نوبیتکس، تتر", fmt(k.paxg_usdt, 2)),
+    tile("پکس‌گلد نوبیتکس، تومان", fmt(k.paxg_toman, 0)),
+    tile("ارزش منصفانه ۱۸ عیار", fmt(k.fair_free, 0)),
+  ].join("");
   document.getElementById("kpis").innerHTML = [
     tile("گرم خالص", fmt(k.pure_grams, 4)),
     tile("نقد، تومان", fmt(k.cash, 0)),
@@ -277,6 +341,7 @@ function render(body) {
     tile("سیگنال", ACTIONS[k.signal_action] || "—"),
     tile("لبه، ده هزارم", fmt(k.edge_bps, 1)),
   ].join("");
+  renderAllocation(k.allocation || []);
 
   const s = body.series || { ts: [] };
   const first = Date.parse((s.ts || [])[0] || "");

@@ -66,7 +66,7 @@ def test_hosted_entrypoint_is_the_fastapi_app():
     assert 'entrypoint = "app:app"' in text
 
 
-def test_refresh_runs_for_pages_and_not_for_static_files(tmp_path):
+def test_refresh_runs_only_for_the_dashboard(tmp_path):
     calls = {"n": 0}
 
     async def refresh():
@@ -76,7 +76,36 @@ def test_refresh_runs_for_pages_and_not_for_static_files(tmp_path):
     assert client.get("/").status_code == 200
     assert client.get("/api/health").status_code == 200
     assert client.get("/static/style.css").status_code == 200
-    assert calls["n"] == 2
+    assert calls["n"] == 0
+    assert client.get("/api/dashboard").status_code == 200
+    assert calls["n"] == 1
+
+
+def test_a_failed_refresh_does_not_start_another_paid_fetch(tmp_path, monkeypatch):
+    monkeypatch.setenv("GOLDARB_DB", str(tmp_path / "hosted.sqlite"))
+    calls = {"n": 0}
+
+    async def fail(self):
+        calls["n"] += 1
+        raise TimeoutError("upstream took too long")
+
+    monkeypatch.setattr("goldarb.session.Session.fetch_once", fail)
+    from app import build_app
+
+    client = TestClient(build_app())
+    for _ in range(12):
+        assert client.get("/").status_code == 200
+        assert client.get("/api/dashboard").status_code == 200
+    assert calls["n"] == 1
+
+
+def test_rate_limiter_drops_idle_clients():
+    from goldarb.web.app import _Window
+
+    window = _Window(per_minute=5, max_keys=8)
+    for i in range(40):
+        assert window.allow(f"client-{i}")
+    assert len(window.hits) <= 8
 
 
 def test_dashboard_empty_state(tmp_path):

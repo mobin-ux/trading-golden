@@ -18,18 +18,26 @@ templates = Jinja2Templates(directory=str(WEB / "templates"))
 
 
 class _Window:
-    def __init__(self, per_minute: int) -> None:
+    def __init__(self, per_minute: int, max_keys: int = 4096) -> None:
         self.per_minute = per_minute
+        self.max_keys = max_keys
         self.hits: dict[str, list[float]] = {}
 
     def allow(self, key: str) -> bool:
         now = time.monotonic()
         recent = [stamp for stamp in self.hits.get(key, []) if now - stamp < 60]
         if len(recent) >= self.per_minute:
-            self.hits[key] = recent
+            if recent:
+                self.hits[key] = recent
+            else:
+                self.hits.pop(key, None)
             return False
         recent.append(now)
         self.hits[key] = recent
+        if len(self.hits) > self.max_keys:
+            ranked = sorted(self.hits.items(), key=lambda item: item[1][-1] if item[1] else 0)
+            for old, _stamps in ranked[: len(self.hits) - self.max_keys]:
+                self.hits.pop(old, None)
         return True
 
 
@@ -42,14 +50,14 @@ def create_app(repo: Repository, rate_per_minute: int = 120, refresh=None) -> Fa
 
         @app.middleware("http")
         async def live_refresh(request: Request, call_next):
-            path = request.url.path
-            if path == "/" or path.startswith("/api/"):
+            if request.url.path == "/api/dashboard":
                 await refresh()
             return await call_next(request)
 
     @app.middleware("http")
     async def rate_limit(request: Request, call_next):
-        if request.url.path.startswith("/api"):
+        path = request.url.path
+        if path == "/" or path.startswith("/api"):
             host = request.client.host if request.client else "local"
             if not limiter.allow(host):
                 return JSONResponse({"error": "درخواست بیش از حد است. کمی بعد دوباره تلاش کنید."}, status_code=429)

@@ -6,6 +6,7 @@ import asyncio
 import logging
 import os
 import threading
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -122,16 +123,23 @@ def build_app() -> object:
         return _maintenance_app()
     store = _Store(database_path())
     lock = asyncio.Lock()
+    last_attempt = 0.0
+    interval = max(float(settings.refresh_seconds), 30.0)
 
     async def refresh() -> None:
+        nonlocal last_attempt
+        async with lock:
+            now = time.monotonic()
+            if now - last_attempt < interval:
+                return
+            # Count the attempt before the network call. A timeout saves no tick,
+            # and the next visitor must not start another paid fetch immediately.
+            last_attempt = now
         try:
             session = store.session(settings)
             if not _stale(session):
                 return
-            async with lock:
-                if not _stale(session):
-                    return
-                await asyncio.wait_for(session.fetch_once(), timeout=8)
+            await asyncio.wait_for(session.fetch_once(), timeout=8)
         except Exception as exc:
             log.error("live refresh failed (%s)", type(exc).__name__)
 

@@ -1,0 +1,26 @@
+{
+  "18ayar": {
+    "value": "26837600",
+    "change": 1000,
+    "timestamp": 1796340000,
+    "date": "1405-09-12"
+  },
+  "sekkeh": {
+    "value": "268985000",
+    "change": 0,
+    "timestamp": 1796340000,
+    "date": "1405-09-12"
+  },
+  "abshodeh": {
+    "value": "116246000",
+    "change": 0,
+    "timestamp": 1796340000,
+    "date": "1405-09-12"
+  },
+  "usd_sell": {
+    "value": "294050",
+    "change": 0,
+    "timestamp": 1796340000,
+    "date": "1405-09-12"
+  }
+}

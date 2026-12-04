@@ -1,0 +1,40 @@
+{
+  "gold": [
+    {
+      "symbol": "IR_GOLD_18K",
+      "name": "گرم طلای 18 عیار",
+      "name_en": "Gold 18K",
+      "price": 26837600,
+      "unit": "تومان",
+      "time_unix": 1796340000,
+      "change_percent": 0.4,
+      "change_value": 100000
+    },
+    {
+      "symbol": "IR_GOLD_MELTED",
+      "name": "مثقال طلا",
+      "name_en": "Gold Mesghal",
+      "price": 116246000,
+      "unit": "تومان",
+      "time_unix": 1796340000
+    },
+    {
+      "symbol": "IR_COIN_EMAMI",
+      "name": "سکه امامی",
+      "name_en": "Emami Coin",
+      "price": 268985000,
+      "unit": "تومان",
+      "time_unix": 1796340000
+    }
+  ],
+  "currency": [
+    {
+      "symbol": "USD",
+      "name": "دلار",
+      "name_en": "US Dollar",
+      "price": 294050,
+      "unit": "تومان",
+      "time_unix": 1796340000
+    }
+  ]
+}

@@ -1,0 +1,64 @@
+"""FastAPI dashboard. Chart.js is vendored under /static."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from fastapi import FastAPI, Request
+from fastapi.responses import HTMLResponse, Response
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+
+from goldarb.storage.sqlite_repo import Repository
+
+WEB = Path(__file__).resolve().parent
+templates = Jinja2Templates(directory=str(WEB / "templates"))
+
+
+def create_app(repo: Repository) -> FastAPI:
+    app = FastAPI(title="goldarb")
+    app.mount("/static", StaticFiles(directory=str(WEB / "static")), name="static")
+
+    @app.get("/", response_class=HTMLResponse)
+    def index(request: Request):
+        return templates.TemplateResponse(request, "index.html", {"title": "goldarb"})
+
+    @app.get("/favicon.ico", include_in_schema=False)
+    def favicon():
+        icon = (
+            "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'>"
+            "<rect width='32' height='32' rx='6' fill='#12110e'/>"
+            "<circle cx='16' cy='16' r='7' fill='#e6c36a'/></svg>"
+        )
+        return Response(content=icon, media_type="image/svg+xml")
+
+    @app.get("/api/dashboard")
+    def dashboard():
+        ticks = repo.ticks(600)
+        latest = ticks[-1] if ticks else None
+        origin = latest.get("origin") if latest else None
+        return {
+            "origin": origin,
+            "kpis": latest,
+            "series": {
+                "ts": [row.get("ts") for row in ticks],
+                "gold": [row.get("gold_18k") for row in ticks],
+                "fair_free": [row.get("fair_free") for row in ticks],
+                "fair_usdt": [row.get("fair_usdt") for row in ticks],
+                "x": [row.get("x") for row in ticks],
+                "x_mean": [row.get("x_mean") for row in ticks],
+                "x_upper": [row.get("x_upper") for row in ticks],
+                "x_lower": [row.get("x_lower") for row in ticks],
+                "pure_grams": [row.get("pure_grams") for row in ticks],
+                "actions": [row.get("signal_action") for row in ticks],
+            },
+            "signals": repo.signals(25),
+            "trades": repo.trades(25),
+            "providers": repo.provider_rows(),
+        }
+
+    @app.get("/api/health")
+    def health():
+        return {"ok": True, "ticks": len(repo.ticks(1))}
+
+    return app

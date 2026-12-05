@@ -16,7 +16,17 @@
     <p id="clock" class="clock">منتظر اولین قیمت</p>
   </header>
   <div id="banner" class="banner hidden"></div>
+  <nav class="desk" id="desk" aria-label="بخش‌ها">
+    <button type="button" data-desk="market" class="on" aria-pressed="true">بازار</button>
+    <button type="button" data-desk="overview" aria-pressed="false">نمای کلی</button>
+    <button type="button" data-desk="assets" aria-pressed="false">دارایی‌ها</button>
+    <button type="button" data-desk="pnl" aria-pressed="false">سود و زیان</button>
+    <button type="button" data-desk="cash" aria-pressed="false">جریان نقد</button>
+    <button type="button" data-desk="ledger" aria-pressed="false">معاملات</button>
+    <button type="button" data-desk="decision" aria-pressed="false">تصمیم</button>
+  </nav>
   <section class="status" id="status"></section>
+  <div id="panel-market" data-panel="market">
   <section class="kpis quotes" id="quotes"></section>
   <section class="kpis" id="kpis"></section>
   <section class="alloc" id="alloc"></section>
@@ -48,6 +58,29 @@
       <div id="providers"></div>
     </article>
   </section>
+  </div>
+  <div id="panel-overview" data-panel="overview" class="panel hidden">
+    <p class="note">معیار این دفتر گرم طلای خالص است. ارزش تومانی فقط قیمت روز دارایی‌هاست و با سود قطعی یکی نیست.</p>
+    <section class="kpis" id="overview"></section>
+    <section class="kpis" id="overview-change"></section>
+  </div>
+  <div id="panel-assets" data-panel="assets" class="panel hidden">
+    <article id="assets"></article>
+  </div>
+  <div id="panel-pnl" data-panel="pnl" class="panel hidden">
+    <section class="kpis" id="pnl"></section>
+    <article id="performance"></article>
+  </div>
+  <div id="panel-cash" data-panel="cash" class="panel hidden">
+    <section class="kpis" id="cashflow"></section>
+    <article id="cash-entries"></article>
+  </div>
+  <div id="panel-ledger" data-panel="ledger" class="panel hidden">
+    <article id="ledger"></article>
+  </div>
+  <div id="panel-decision" data-panel="decision" class="panel hidden">
+    <article id="decision"></article>
+  </div>
   <footer>اختلاف قیمت طلای تهران با طلای توکن‌شده سود قطعی نیست. این دفتر آزمایشی است و معیارش گرم طلای خالص است، نه تومان.</footer>
   <script src="/static/chart.umd.min.js"></script>
   <script src="/static/app.js"></script>

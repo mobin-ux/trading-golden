@@ -129,6 +129,8 @@ def test_dashboard_empty_state(tmp_path):
     assert body["kpis"] is None
     assert body["signals"] == []
     assert body["trades"] == []
+    assert body["books"]["ready"] is False
+    assert "نمای کلی" in page.text
 
 
 def test_api_rate_limit_answers_in_persian(tmp_path):
@@ -151,6 +153,8 @@ def test_dashboard_reads_a_seeded_book(settings, tmp_path):
     assert body["series"]["gold"][-1] == result.bars[-1].gold_18k
     assert body["series"]["x"]
     assert body["signals"]
+    assert body["books"]["ready"] is True
+    assert body["books"]["performance"]["ticks"] > 0
     page = client.get("/")
     assert "گلدآرب" in page.text
     assert body["score"] is None or isinstance(body["score"], float)

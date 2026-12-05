@@ -22,7 +22,7 @@ body {
   color: var(--text);
   font: 15px/1.7 Vazirmatn, Tahoma, sans-serif;
 }
-header, .banner, .status, .kpis, .alloc, .charts, .tables, footer {
+header, .banner, .status, .desk, .kpis, .alloc, .charts, .tables, .panel, .note, footer {
   width: min(1180px, calc(100% - 32px));
   margin-left: auto;
   margin-right: auto;
@@ -47,6 +47,31 @@ h2 { margin: 0 0 12px; font-size: 16px; font-weight: 560; }
   margin-bottom: 14px;
 }
 .hidden { display: none; }
+.desk { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+.desk button {
+  font: inherit;
+  color: var(--muted);
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 6px 14px;
+  cursor: pointer;
+}
+.desk button.on { color: #12110e; background: var(--gold); border-color: var(--gold); }
+.note {
+  color: var(--muted);
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 12px 16px;
+  margin-bottom: 12px;
+}
+.panel { margin-bottom: 16px; }
+.panel .kpis, .panel .note, .panel article { width: auto; margin-right: 0; margin-left: 0; }
+.panel .kpis { grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); }
+.panel article { margin-top: 12px; }
+.kpi.buy strong, .buy { color: var(--green); }
+.kpi.sell strong { color: var(--red); }
 .status {
   display: flex;
   flex-wrap: wrap;

@@ -5,11 +5,11 @@ from __future__ import annotations
 import logging
 from datetime import datetime, timezone
 
-from goldarb.analytics.features import features_at, gram_wealth
+from goldarb.analytics.features import domestic_pure, features_at, gram_wealth, intl_pure
 from goldarb.config import Settings
 from goldarb.execution.paper import execute
 from goldarb.market.book import MarketBook
-from goldarb.models import Fill, Observation, Portfolio, Signal
+from goldarb.models import Fill, Leg, Observation, Portfolio, Signal
 from goldarb.observe import bar_observation, observation_from_payload, observation_from_states
 from goldarb.providers.hub import ProviderHub
 from goldarb.storage.sqlite_repo import Repository
@@ -18,6 +18,9 @@ from goldarb.strategy.arbitrage import assess
 from goldarb.strategy.decide import decide
 
 log = logging.getLogger("goldarb.session")
+
+# The paper book used this starter before the 100,000,000 toman stake.
+STARTER_CASH = 1_000_000
 
 
 def payload_from(obs: Observation, feat, portfolio: Portfolio, signal: Signal, origin: str, settings: Settings | None = None) -> dict:
@@ -102,6 +105,8 @@ class Session:
         self.pending: Signal | None = None
         self.index = 0
         self._restore()
+        self._ensure_stake()
+        self._restore_pending()
 
     def _cap(self) -> int:
         window = max(int(self.settings.strategy["ou_window"]), int(self.settings.strategy["min_history"]))
@@ -130,6 +135,60 @@ class Session:
         )
         self.portfolio.peak_pure_grams = self.portfolio.pure_grams()
 
+    def _ensure_stake(self) -> None:
+        """Place the paper stake until its gold weight is recorded. A later restart keeps traded cash."""
+        self.repo.open_mandate(datetime.now(timezone.utc), float(self.settings.cash_toman))
+        mandate = self.repo.get_mandate()
+        if mandate and mandate.get("initial_pure_grams") is None and self.portfolio.cash_toman <= STARTER_CASH + 1:
+            self.portfolio.cash_toman = float(self.settings.cash_toman)
+
+    def _restore_pending(self) -> None:
+        """A restarted process still fills the last unfilled paper order."""
+        rows = self.repo.signals(1)
+        if not rows:
+            return
+        body = rows[0]
+        if body.get("action") not in {"BUY", "SELL"} or not body.get("legs"):
+            return
+        stamp = str(body.get("ts") or "")
+        ticks = self.repo.ticks(1)
+        if not ticks or str(ticks[-1].get("ts") or "") != stamp:
+            return
+        if any(str(trade.get("ts") or "") > stamp for trade in self.repo.trades(20)):
+            return
+        parsed = datetime.fromisoformat(stamp) if stamp else None
+        if parsed is not None and parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        self.pending = Signal(
+            action=str(body["action"]),
+            legs=tuple(Leg(str(leg["side"]), str(leg["instrument"]), float(leg["fraction"])) for leg in body["legs"]),
+            confidence=float(body.get("confidence") or 0),
+            expected_edge_bps=float(body.get("expected_edge_bps") or 0),
+            reasons=tuple(body.get("reasons") or ()),
+            ts=parsed,
+        )
+
+    def _lock_initial(self, obs: Observation) -> None:
+        mandate = self.repo.get_mandate()
+        if mandate is None or mandate.get("initial_pure_grams") is not None:
+            return
+        price = domestic_pure(obs) or intl_pure(obs)[0]
+        if price is None or price <= 0:
+            return
+        weight = gram_wealth(self.portfolio.cash_toman, self.portfolio.pure_grams(), price)
+        self.repo.set_initial_weight(weight, price)
+
+    def _mark(self, obs: Observation, signal: Signal) -> None:
+        price = domestic_pure(obs) or intl_pure(obs)[0]
+        self.repo.save_mark(
+            obs.ts,
+            gram_wealth(self.portfolio.cash_toman, self.portfolio.pure_grams(), price),
+            self.portfolio.pure_grams(),
+            self.portfolio.cash_toman,
+            price,
+            signal.action,
+        )
+
     async def fetch_once(self) -> dict:
         quotes, health = await self.hub.fetch_all()
         for status in health.values():
@@ -137,10 +196,12 @@ class Session:
         asof = datetime.now(timezone.utc)
         states = self.book.build(quotes, asof)
         obs = observation_from_states(states, asof, self.settings)
+        self._lock_initial(obs)
         self._remember(obs)
         feat = features_at(self.history, self.settings.strategy)
         signal = decide(feat, obs, self.portfolio, self.settings, self.index)
         self.repo.save_tick(asof, "live", payload_from(obs, feat, self.portfolio, signal, "live", self.settings))
+        self._mark(obs, signal)
         self.repo.save_signal(signal)
         self.repo.maybe_backup()
         self.index += 1
@@ -153,6 +214,7 @@ class Session:
         asof = datetime.now(timezone.utc)
         states = self.book.build(quotes, asof)
         obs = observation_from_states(states, asof, self.settings)
+        self._lock_initial(obs)
         fills: list[Fill] = []
         if self.pending is not None:
             fills = execute(self.portfolio, self.pending, obs, self.settings)
@@ -167,6 +229,7 @@ class Session:
         if signal.action in {"BUY", "SELL"} and signal.legs:
             self.pending = signal
         self.repo.save_tick(asof, "live", payload_from(obs, feat, self.portfolio, signal, "live", self.settings))
+        self._mark(obs, signal)
         self.repo.save_signal(signal)
         self.repo.maybe_backup()
         self.index += 1
@@ -186,6 +249,12 @@ class Session:
 
 def persist_backtest(repo: Repository, result, settings: Settings) -> None:
     repo.clear()
+    opened_at = result.bars[0].ts if result.bars else datetime.now(timezone.utc)
+    repo.open_mandate(opened_at, float(settings.cash_toman))
+    if result.gram_wealth_path and result.features:
+        price = result.features[0].dom_pure or result.features[0].paxg_pure
+        if price:
+            repo.set_initial_weight(float(result.gram_wealth_path[0]), float(price))
     origin = result.origin
     for i, bar in enumerate(result.bars):
         obs = bar_observation(bar, settings)
@@ -201,5 +270,14 @@ def persist_backtest(repo: Repository, result, settings: Settings) -> None:
         body["synthetic"] = bool(bar.synthetic)
         repo.save_tick(bar.ts, origin, body)
         repo.save_signal(signal)
+        mark_price = feat.dom_pure or feat.paxg_pure
+        repo.save_mark(
+            bar.ts,
+            float(result.gram_wealth_path[i]),
+            float(result.pure_grams[i]),
+            float(result.cash_path[i]),
+            None if mark_price is None else float(mark_price),
+            signal.action,
+        )
     for fill in result.fills:
         repo.save_trade(fill)

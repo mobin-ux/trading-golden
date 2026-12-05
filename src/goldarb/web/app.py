@@ -10,6 +10,9 @@ from fastapi.responses import HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
+from datetime import datetime, timezone
+
+from goldarb.finance.periods import period_changes
 from goldarb.finance.statements import statements
 from goldarb.score import opportunity_score
 from goldarb.storage.sqlite_repo import Repository
@@ -67,6 +70,29 @@ def _arb(latest: dict | None) -> dict | None:
         return None
 
 
+def _book(ticks: list, fills: list, mandate: dict | None, marks: list, latest: dict | None) -> dict:
+    book = statements(ticks, fills)
+    opened = None if mandate is None else mandate.get("initial_pure_grams")
+    stamp = None
+    if latest and latest.get("ts"):
+        stamp = datetime.fromisoformat(str(latest["ts"]))
+        if stamp.tzinfo is None:
+            stamp = stamp.replace(tzinfo=timezone.utc)
+    book["mandate"] = None if mandate is None else {
+        "opened_at": mandate.get("opened_at"),
+        "cash_toman": mandate.get("cash_toman"),
+        "initial_pure_grams": opened,
+        "initial_price": mandate.get("initial_price"),
+    }
+    book["periods"] = period_changes(marks, book["wealth"]["gram_wealth"], opened, stamp or datetime.now(timezone.utc))
+    if opened is not None and book["wealth"]["gram_wealth"] is not None:
+        delta = book["wealth"]["gram_wealth"] - opened
+        book["since_open"] = {"delta": delta, "pct": None if opened == 0 else delta / opened}
+    else:
+        book["since_open"] = {"delta": None, "pct": None}
+    return book
+
+
 def create_app(repo: Repository, rate_per_minute: int = 120, refresh=None) -> FastAPI:
     app = FastAPI(title="گلدآرب")
     limiter = _Window(rate_per_minute)
@@ -113,6 +139,8 @@ def create_app(repo: Repository, rate_per_minute: int = 120, refresh=None) -> Fa
         ticks = repo.ticks(600)
         fills = repo.trades(400)
         latest = ticks[-1] if ticks else None
+        mandate = repo.get_mandate() if hasattr(repo, "get_mandate") else None
+        marks = repo.marks() if hasattr(repo, "marks") else []
         origin = latest.get("origin") if latest else None
         score = None
         if latest:
@@ -136,7 +164,7 @@ def create_app(repo: Repository, rate_per_minute: int = 120, refresh=None) -> Fa
             },
             "signals": repo.signals(25),
             "trades": fills[:25],
-            "books": statements(ticks, fills),
+            "books": _book(ticks, fills, mandate, marks, latest),
             "providers": repo.provider_rows(),
             "storage": repo.status() if hasattr(repo, "status") else None,
         }

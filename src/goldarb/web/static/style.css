@@ -69,6 +69,7 @@ h2 { margin: 0 0 12px; font-size: 16px; font-weight: 560; }
 .panel { margin-bottom: 16px; }
 .panel .kpis, .panel .note, .panel article { width: auto; margin-right: 0; margin-left: 0; }
 .panel .kpis { grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); }
+#overview { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }
 .panel article { margin-top: 12px; }
 .kpi.buy strong, .buy { color: var(--green); }
 .kpi.sell strong { color: var(--red); }

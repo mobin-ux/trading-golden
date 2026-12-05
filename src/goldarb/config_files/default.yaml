@@ -6,7 +6,8 @@ app:
   log_level: INFO
 
 capital:
-  cash_toman: 1000000
+  # Paper stake the algorithm trades. It is not a visitor's money.
+  cash_toman: 100000000
   # Planning assumption for the gram cost of sitting in Toman. Not a forecast.
   inflation_annual: 0.40
 

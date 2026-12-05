@@ -139,7 +139,7 @@ def build_app() -> object:
             session = store.session(settings)
             if not _stale(session):
                 return
-            await asyncio.wait_for(session.fetch_once(), timeout=8)
+            await asyncio.wait_for(session.step(), timeout=8)
         except Exception as exc:
             log.error("live refresh failed (%s)", type(exc).__name__)
 

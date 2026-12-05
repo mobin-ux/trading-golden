@@ -86,6 +86,22 @@ class Repository:
                     body TEXT NOT NULL
                 );
                 CREATE INDEX IF NOT EXISTS ticks_ts ON ticks(ts);
+                CREATE TABLE IF NOT EXISTS mandate (
+                    id INTEGER PRIMARY KEY CHECK (id = 1),
+                    opened_at TEXT NOT NULL,
+                    cash_toman REAL NOT NULL,
+                    initial_pure_grams REAL,
+                    initial_price REAL
+                );
+                CREATE TABLE IF NOT EXISTS marks (
+                    day TEXT PRIMARY KEY,
+                    ts TEXT NOT NULL,
+                    gram_wealth REAL NOT NULL,
+                    pure_grams REAL NOT NULL,
+                    cash REAL NOT NULL,
+                    price REAL,
+                    signal_action TEXT
+                );
                 """
             )
             self._ensure_column(conn, "ticks", "row_key", "TEXT")
@@ -128,6 +144,7 @@ class Repository:
             conn.execute("DELETE FROM signals")
             conn.execute("DELETE FROM trades")
             conn.execute("DELETE FROM providers")
+            conn.execute("DELETE FROM marks")
 
     def save_tick(self, ts: datetime, origin: str, payload: dict[str, Any]) -> None:
         stamp = ts.isoformat()
@@ -240,6 +257,58 @@ class Repository:
         self._integrity = report
         self._integrity_at = datetime.now(timezone.utc).timestamp()
         return report
+
+    def get_mandate(self) -> dict[str, Any] | None:
+        with self._lock, self._connect() as conn:
+            row = conn.execute(
+                "SELECT opened_at, cash_toman, initial_pure_grams, initial_price FROM mandate WHERE id = 1"
+            ).fetchone()
+        return None if row is None else dict(row)
+
+    def open_mandate(self, opened_at: datetime, cash_toman: float) -> bool:
+        with self._lock, self._connect() as conn:
+            cur = conn.execute(
+                """INSERT INTO mandate (id, opened_at, cash_toman)
+                   VALUES (1, ?, ?) ON CONFLICT(id) DO NOTHING""",
+                (opened_at.isoformat(), cash_toman),
+            )
+            return cur.rowcount > 0
+
+    def set_initial_weight(self, pure_grams: float, price: float) -> None:
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                """UPDATE mandate SET initial_pure_grams = ?, initial_price = ?
+                   WHERE id = 1 AND initial_pure_grams IS NULL""",
+                (pure_grams, price),
+            )
+
+    def save_mark(
+        self,
+        ts: datetime,
+        gram_wealth: float,
+        pure_grams: float,
+        cash: float,
+        price: float | None,
+        signal_action: str | None,
+    ) -> None:
+        from goldarb.finance.periods import tehran_day
+
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                """INSERT INTO marks (day, ts, gram_wealth, pure_grams, cash, price, signal_action)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)
+                   ON CONFLICT(day) DO UPDATE SET
+                     ts=excluded.ts, gram_wealth=excluded.gram_wealth, pure_grams=excluded.pure_grams,
+                     cash=excluded.cash, price=excluded.price, signal_action=excluded.signal_action""",
+                (tehran_day(ts), ts.isoformat(), gram_wealth, pure_grams, cash, price, signal_action),
+            )
+
+    def marks(self) -> list[dict[str, Any]]:
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                "SELECT day, ts, gram_wealth, pure_grams, cash, price, signal_action FROM marks ORDER BY day"
+            ).fetchall()
+        return [dict(row) for row in rows]
 
     def status(self) -> dict[str, Any]:
         now = datetime.now(timezone.utc).timestamp()

@@ -359,6 +359,32 @@ function moneyRow(cells) {
   return `<tr>${cells.map((cell) => `<td>${cell}</td>`).join("")}</tr>`;
 }
 
+function renderPeriods(book) {
+  const host = document.getElementById("periods");
+  if (!host) return;
+  const rows = book.periods || [];
+  if (!rows.length) {
+    host.innerHTML = "";
+    return;
+  }
+  host.innerHTML = rows.map((row) => {
+    const note = row.complete ? "از ابتدای این بازه" : "دفتر از این بازه جوان‌تر است؛ تغییر از وزن اولیه";
+    return tile(row.label, row.delta == null ? "—" : signed(row.delta, 4) + " گرم", `${note} · ${pct(row.pct)}`, tone(row.delta));
+  }).join("");
+}
+
+function renderJournal() {
+  const host = document.getElementById("journal");
+  if (!host) return;
+  const signals = (lastBody && lastBody.signals) || [];
+  host.innerHTML = signals.length
+    ? `<h2>دفتر تصمیم‌ها</h2><div class="table-scroll"><table>
+        <tr><th>زمان</th><th>تصمیم</th><th>صرف</th><th>دلیل</th></tr>
+        ${signals.map((row) => `<tr><td class="when">${esc(when(row.ts))}</td><td class="${esc((row.action || "").toLowerCase())}">${esc(ACTIONS[row.action] || row.action)}</td><td dir="ltr">${fmt(row.expected_edge_bps, 1)}</td><td>${(row.reasons || []).slice(0, 2).map(reasonHtml).join(" ")}</td></tr>`).join("")}
+      </table></div>`
+    : '<p class="empty">هنوز تصمیمی ثبت نشده است.</p>';
+}
+
 function renderDesk(book) {
   const overview = document.getElementById("overview");
   if (!overview) return;
@@ -367,8 +393,10 @@ function renderDesk(book) {
     overview.innerHTML = empty;
     document.getElementById("overview-change").innerHTML = "";
     document.getElementById("assets").innerHTML = empty;
+    document.getElementById("periods").innerHTML = "";
     document.getElementById("pnl").innerHTML = "";
     document.getElementById("performance").innerHTML = "";
+    document.getElementById("journal").innerHTML = "";
     document.getElementById("cashflow").innerHTML = "";
     document.getElementById("cash-entries").innerHTML = "";
     document.getElementById("ledger").innerHTML = empty;
@@ -381,12 +409,17 @@ function renderDesk(book) {
   const flow = book.cashflow || {};
   const performance = book.performance || {};
   const decision = book.decision || {};
+  const mandate = book.mandate || {};
+  const since = book.since_open || {};
   overview.innerHTML = [
     tile("ارزش روز دارایی‌ها، تومان", fmt(wealth.toman, 0)),
     tile("ثروت گرمی", fmt(wealth.gram_wealth, 4), "معیار تصمیم"),
+    tile("وزن اولیه، گرم خالص", fmt(mandate.initial_pure_grams, 4), "ثبت اول، بدون تغییر"),
+    tile("تغییر از وزن اولیه", signed(since.delta, 4), pct(since.pct), tone(since.delta)),
     tile("طلای خالص، گرم", fmt(wealth.pure_grams, 4)),
     tile("نقد، تومان", fmt(wealth.cash, 0)),
   ].join("");
+  renderPeriods(book);
   document.getElementById("overview-change").innerHTML = [
     tile("تغییر ارزش تومانی از اولین ثبت", signed(change.toman, 0), pct(change.toman_pct), tone(change.toman)),
     tile("تغییر ثروت گرمی از اولین ثبت", signed(change.gram_wealth, 4), pct(change.gram_wealth_pct), tone(change.gram_wealth)),
@@ -417,6 +450,7 @@ function renderDesk(book) {
     tile("بیشترین افت ثروت گرمی", pct(performance.max_drawdown), "از اوج ثبت‌شده"),
   ].join("");
   const win = performance.win_rate == null ? "—" : fmt(performance.win_rate * 100, 0) + "٪";
+  renderJournal();
   document.getElementById("performance").innerHTML = `<h2>گزارش عملکرد</h2><div class="table-scroll"><table>
       <tr><th>ثبت قیمت</th><th>معامله</th><th>خرید</th><th>فروش</th><th>فروش سودده</th><th>کارمزد، تومان</th></tr>
       <tr>

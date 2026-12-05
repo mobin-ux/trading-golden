@@ -24,7 +24,8 @@ def test_packaged_files_match_the_project_copies():
     root = Path(__file__).parents[1]
     for name in ("default.yaml", "symbols.yaml"):
         assert (package / "config_files" / name).read_bytes() == (root / "config" / name).read_bytes()
-    assert (package / "migrations" / "001_goldarb.sql").read_bytes() == (root / "migrations" / "001_goldarb.sql").read_bytes()
+    for name in ("001_goldarb.sql", "002_mandate.sql"):
+        assert (package / "migrations" / name).read_bytes() == (root / "migrations" / name).read_bytes()
 
 
 def test_startup_does_not_open_postgres_and_the_page_still_loads(tmp_path, monkeypatch):
@@ -89,7 +90,7 @@ def test_a_failed_refresh_does_not_start_another_paid_fetch(tmp_path, monkeypatc
         calls["n"] += 1
         raise TimeoutError("upstream took too long")
 
-    monkeypatch.setattr("goldarb.session.Session.fetch_once", fail)
+    monkeypatch.setattr("goldarb.session.Session.step", fail)
     from app import build_app
 
     client = TestClient(build_app())
@@ -131,6 +132,7 @@ def test_dashboard_empty_state(tmp_path):
     assert body["trades"] == []
     assert body["books"]["ready"] is False
     assert "نمای کلی" in page.text
+    assert "سرمایه آزمایشی" in page.text
     assert 'id="arb"' in page.text
 
 
@@ -157,6 +159,9 @@ def test_dashboard_reads_a_seeded_book(settings, tmp_path):
     assert body["books"]["ready"] is True
     assert isinstance(body["arb"], dict)
     assert "cross_pct" in body["arb"]
+    assert body["books"]["mandate"]["cash_toman"] == 100_000_000
+    assert body["books"]["mandate"]["initial_pure_grams"] > 0
+    assert [row["key"] for row in body["books"]["periods"]] == ["day", "week", "month", "year"]
     assert body["books"]["performance"]["ticks"] > 0
     page = client.get("/")
     assert "گلدآرب" in page.text

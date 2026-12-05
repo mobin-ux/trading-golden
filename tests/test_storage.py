@@ -106,8 +106,9 @@ def test_a_new_session_continues_the_stored_book(settings, tmp_path):
     )
     session = Session(settings, repo)
     assert session.index == 1
-    assert session.portfolio.cash_toman == 800_000
+    assert session.portfolio.cash_toman == 100_000_000
     assert session.portfolio.grams_18k == 0.01
+    assert session.repo.get_mandate()["initial_pure_grams"] is None
     assert len(session.history) == 1
     assert session.history[0].gold_18k == 26_000_000
 

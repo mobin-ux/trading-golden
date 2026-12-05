@@ -111,6 +111,7 @@ class PostgresRepository:
             conn.execute("delete from signals")
             conn.execute("delete from trades")
             conn.execute("delete from providers")
+            conn.execute("delete from marks")
 
     def save_tick(self, ts: datetime, origin: str, payload: dict[str, Any]) -> None:
         stamp = ts.isoformat()
@@ -236,6 +237,58 @@ class PostgresRepository:
         self._integrity = report
         self._integrity_at = datetime.now(timezone.utc).timestamp()
         return report
+
+    def get_mandate(self) -> dict[str, Any] | None:
+        with self._lock:
+            row = self._conn().execute(
+                "select opened_at, cash_toman, initial_pure_grams, initial_price from mandate where id = 1"
+            ).fetchone()
+        return None if row is None else dict(row)
+
+    def open_mandate(self, opened_at: datetime, cash_toman: float) -> bool:
+        with self._lock:
+            cur = self._conn().execute(
+                """insert into mandate (id, opened_at, cash_toman)
+                   values (1, %s, %s) on conflict (id) do nothing""",
+                (opened_at.isoformat(), cash_toman),
+            )
+            return cur.rowcount > 0
+
+    def set_initial_weight(self, pure_grams: float, price: float) -> None:
+        with self._lock:
+            self._conn().execute(
+                """update mandate set initial_pure_grams = %s, initial_price = %s
+                   where id = 1 and initial_pure_grams is null""",
+                (pure_grams, price),
+            )
+
+    def save_mark(
+        self,
+        ts: datetime,
+        gram_wealth: float,
+        pure_grams: float,
+        cash: float,
+        price: float | None,
+        signal_action: str | None,
+    ) -> None:
+        from goldarb.finance.periods import tehran_day
+
+        with self._lock:
+            self._conn().execute(
+                """insert into marks (day, ts, gram_wealth, pure_grams, cash, price, signal_action)
+                   values (%s, %s, %s, %s, %s, %s, %s)
+                   on conflict (day) do update set
+                     ts = excluded.ts, gram_wealth = excluded.gram_wealth, pure_grams = excluded.pure_grams,
+                     cash = excluded.cash, price = excluded.price, signal_action = excluded.signal_action""",
+                (tehran_day(ts), ts.isoformat(), gram_wealth, pure_grams, cash, price, signal_action),
+            )
+
+    def marks(self) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._conn().execute(
+                "select day, ts, gram_wealth, pure_grams, cash, price, signal_action from marks order by day"
+            ).fetchall()
+        return [dict(row) for row in rows]
 
     def status(self) -> dict[str, Any]:
         now = datetime.now(timezone.utc).timestamp()

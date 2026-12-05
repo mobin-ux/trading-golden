@@ -10,6 +10,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
+from goldarb.finance.statements import statements
 from goldarb.score import opportunity_score
 from goldarb.storage.sqlite_repo import Repository
 
@@ -85,6 +86,7 @@ def create_app(repo: Repository, rate_per_minute: int = 120, refresh=None) -> Fa
 
     def _dashboard():
         ticks = repo.ticks(600)
+        fills = repo.trades(400)
         latest = ticks[-1] if ticks else None
         origin = latest.get("origin") if latest else None
         score = None
@@ -107,7 +109,8 @@ def create_app(repo: Repository, rate_per_minute: int = 120, refresh=None) -> Fa
                 "actions": [row.get("signal_action") for row in ticks],
             },
             "signals": repo.signals(25),
-            "trades": repo.trades(25),
+            "trades": fills[:25],
+            "books": statements(ticks, fills),
             "providers": repo.provider_rows(),
             "storage": repo.status() if hasattr(repo, "status") else None,
         }

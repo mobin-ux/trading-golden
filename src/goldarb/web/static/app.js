@@ -75,7 +75,7 @@ function when(ts, withTime = true) {
 
 const ACTIONS = { BUY: "خرید", SELL: "فروش", HOLD: "نگهداری", WAIT: "انتظار" };
 const SIDES = { buy: "خرید", sell: "فروش" };
-const VENUES = { gold_18k: "طلای ۱۸ عیار", paxg: "پکس‌گلد", xaut: "تترگلد", usdt: "تتر" };
+const VENUES = { gold_18k: "طلای ۱۸ عیار", paxg: "پکس‌گلد", xaut: "تترگلد", usdt: "تتر", cash: "نقد" };
 const STATES = { ok: "فعال", error: "خطا", skipped: "غیرفعال", open: "قطع موقت", closed: "بسته", half_open: "در حال آزمایش" };
 const FRESH = { fresh: "تازه", delayed: "با تأخیر", stale: "کهنه", missing: "ناموجود" };
 const BUCKETS = {
@@ -210,9 +210,29 @@ function line(label, data, color, extra = {}) {
   return { label, data, borderColor: color, pointRadius: 0, tension: 0.15, borderWidth: 1.6, ...extra };
 }
 
-function tile(label, value, note) {
+function tile(label, value, note, cls) {
   const extra = note ? `<em>${esc(note)}</em>` : "";
-  return `<div class="kpi"><span>${esc(label)}</span><strong dir="ltr">${esc(value)}</strong>${extra}</div>`;
+  return `<div class="kpi ${cls || ""}"><span>${esc(label)}</span><strong dir="ltr">${esc(value)}</strong>${extra}</div>`;
+}
+
+function signed(value, digits = 0) {
+  if (value === null || value === undefined || !Number.isFinite(Number(value))) return "—";
+  const number = Number(value);
+  const text = Math.abs(number).toLocaleString("fa-IR", { maximumFractionDigits: digits });
+  if (number > 0) return isolate(`+${text}`);
+  if (number < 0) return isolate(`−${text}`);
+  return isolate(text);
+}
+
+function pct(value) {
+  if (value === null || value === undefined || !Number.isFinite(Number(value))) return "—";
+  return `${signed(Number(value) * 100, 2)}٪`;
+}
+
+function tone(value) {
+  const number = Number(value);
+  if (!Number.isFinite(number) || number === 0) return "";
+  return number > 0 ? "buy" : "sell";
 }
 
 function legend() {
@@ -321,7 +341,150 @@ function renderAllocation(rows) {
     ${table}</table></div>`;
 }
 
+let lastBody = null;
+
+function marketVisible() {
+  const panel = document.getElementById("panel-market");
+  return !panel || !panel.classList.contains("hidden");
+}
+
+function moneyRow(cells) {
+  return `<tr>${cells.map((cell) => `<td>${cell}</td>`).join("")}</tr>`;
+}
+
+function renderDesk(book) {
+  const overview = document.getElementById("overview");
+  if (!overview) return;
+  if (!book || !book.ready) {
+    const empty = '<p class="empty">هنوز ثبتی در دفتر نیست.</p>';
+    overview.innerHTML = empty;
+    document.getElementById("overview-change").innerHTML = "";
+    document.getElementById("assets").innerHTML = empty;
+    document.getElementById("pnl").innerHTML = "";
+    document.getElementById("performance").innerHTML = "";
+    document.getElementById("cashflow").innerHTML = "";
+    document.getElementById("cash-entries").innerHTML = "";
+    document.getElementById("ledger").innerHTML = empty;
+    document.getElementById("decision").innerHTML = empty;
+    return;
+  }
+  const wealth = book.wealth || {};
+  const change = book.change || {};
+  const pnl = book.pnl || {};
+  const flow = book.cashflow || {};
+  const performance = book.performance || {};
+  const decision = book.decision || {};
+  overview.innerHTML = [
+    tile("ارزش روز دارایی‌ها، تومان", fmt(wealth.toman, 0)),
+    tile("ثروت گرمی", fmt(wealth.gram_wealth, 4), "معیار تصمیم"),
+    tile("طلای خالص، گرم", fmt(wealth.pure_grams, 4)),
+    tile("نقد، تومان", fmt(wealth.cash, 0)),
+  ].join("");
+  document.getElementById("overview-change").innerHTML = [
+    tile("تغییر ارزش تومانی از اولین ثبت", signed(change.toman, 0), pct(change.toman_pct), tone(change.toman)),
+    tile("تغییر ثروت گرمی از اولین ثبت", signed(change.gram_wealth, 4), pct(change.gram_wealth_pct), tone(change.gram_wealth)),
+    tile("سود تحقق‌یافته، تومان", signed(pnl.realized_toman, 0), "", tone(pnl.realized_toman)),
+    tile("سود تحقق‌نیافته، تومان", signed(pnl.unrealized_toman, 0), pnl.basis_complete ? "" : "بهای تمام‌شده با موجودی جور نیست", tone(pnl.unrealized_toman)),
+  ].join("");
+
+  const assets = book.assets || [];
+  document.getElementById("assets").innerHTML = assets.length
+    ? `<h2>صورت دارایی</h2><div class="table-scroll"><table>
+        <tr><th>دارایی</th><th>مقدار</th><th>قیمت</th><th>ارزش، تومان</th><th>بها</th><th>تحقق‌نیافته</th><th>سهم</th></tr>
+        ${assets.map((row) => moneyRow([
+          esc(VENUES[row.id] || BUCKETS[row.id] || row.id),
+          `<span dir="ltr">${fmt(row.qty, row.id === "cash" ? 0 : 4)}</span> ${esc(row.unit || "")}`,
+          `<span dir="ltr">${px(row.price)}</span>`,
+          `<span dir="ltr">${fmt(row.value, 0)}</span>`,
+          `<span dir="ltr">${fmt(row.cost, 0)}</span>`,
+          `<span dir="ltr" class="${tone(row.unrealized)}">${signed(row.unrealized, 0)}</span>`,
+          `<span dir="ltr">${row.weight == null ? "—" : fmt(row.weight * 100, 1) + "٪"}</span>`,
+        ])).join("")}
+      </table></div>`
+    : '<p class="empty">قیمت روز برای ارزش‌گذاری دارایی کافی نیست.</p>';
+
+  document.getElementById("pnl").innerHTML = [
+    tile("سود تحقق‌یافته", signed(pnl.realized_toman, 0), "از فروش‌هایی که بهای تمام‌شده دارند", tone(pnl.realized_toman)),
+    tile("سود تحقق‌نیافته", signed(pnl.unrealized_toman, 0), "ارزش روز منهای بها", tone(pnl.unrealized_toman)),
+    tile("کارمزد پرداختی", fmt(pnl.fees_toman, 0), "تومان"),
+    tile("بیشترین افت ثروت گرمی", pct(performance.max_drawdown), "از اوج ثبت‌شده"),
+  ].join("");
+  const win = performance.win_rate == null ? "—" : fmt(performance.win_rate * 100, 0) + "٪";
+  document.getElementById("performance").innerHTML = `<h2>گزارش عملکرد</h2><div class="table-scroll"><table>
+      <tr><th>ثبت قیمت</th><th>معامله</th><th>خرید</th><th>فروش</th><th>فروش سودده</th><th>کارمزد، تومان</th></tr>
+      <tr>
+        <td dir="ltr">${fmt(performance.ticks, 0)}</td>
+        <td dir="ltr">${fmt(performance.trades, 0)}</td>
+        <td dir="ltr">${fmt(performance.buys, 0)}</td>
+        <td dir="ltr">${fmt(performance.sells, 0)}</td>
+        <td dir="ltr">${win}</td>
+        <td dir="ltr">${fmt(performance.fees_toman, 0)}</td>
+      </tr>
+    </table></div>`;
+
+  document.getElementById("cashflow").innerHTML = [
+    tile("نقد در اولین ثبت", fmt(flow.opening_cash, 0)),
+    tile("نقد الان", fmt(flow.closing_cash, 0)),
+    tile("ورود از فروش", fmt(flow.inflow, 0)),
+    tile("خروج برای خرید", fmt(flow.outflow, 0)),
+    tile("خالص معامله‌ها", signed(flow.net_trades, 0), "بعد از کارمزد", tone(flow.net_trades)),
+    tile("کارمزد", fmt(flow.fees, 0)),
+  ].join("");
+  const entries = flow.entries || [];
+  document.getElementById("cash-entries").innerHTML = entries.length
+    ? `<h2>حرکت نقد هر معامله</h2><div class="table-scroll"><table>
+        <tr><th>زمان</th><th>شرح</th><th>اثر بر نقد</th><th>نقد بعد</th></tr>
+        ${entries.map((row) => `<tr>
+          <td class="when">${esc(when(row.ts))}</td>
+          <td class="${esc(row.side)}">${esc(SIDES[row.side] || row.side)} ${esc(venue(row.instrument))}</td>
+          <td dir="ltr" class="${tone(row.cash_impact)}">${signed(row.cash_impact, 0)}</td>
+          <td dir="ltr">${fmt(row.cash_after, 0)}</td>
+        </tr>`).join("")}
+      </table></div>`
+    : '<p class="empty">هنوز نقدی جابه‌جا نشده است.</p>';
+
+  const ledger = book.ledger || [];
+  document.getElementById("ledger").innerHTML = ledger.length
+    ? `<h2>سابقه معاملات</h2><div class="table-scroll"><table>
+        <tr><th>زمان</th><th>طرف</th><th>مقدار</th><th>قیمت</th><th>مبلغ</th><th>کارمزد</th><th>سود تحقق‌یافته</th><th>نقد بعد</th><th>گرم خالص بعد</th></tr>
+        ${ledger.map((row) => `<tr>
+          <td class="when">${esc(when(row.ts))}</td>
+          <td class="${esc(row.side)}">${esc(SIDES[row.side] || row.side)} ${esc(venue(row.instrument))}</td>
+          <td dir="ltr">${fmt(row.qty, 4)}</td>
+          <td dir="ltr">${fmt(row.price, 0)}</td>
+          <td dir="ltr">${fmt(row.notional_toman, 0)}</td>
+          <td dir="ltr">${fmt(row.fee_toman, 0)}</td>
+          <td dir="ltr" class="${tone(row.realized_toman)}">${signed(row.realized_toman, 0)}</td>
+          <td dir="ltr">${fmt(row.cash_after, 0)}</td>
+          <td dir="ltr">${fmt(row.pure_grams_after, 4)}</td>
+        </tr>`).join("")}
+      </table></div>`
+    : '<p class="empty">هنوز معامله‌ای ثبت نشده است.</p>';
+
+  const steps = decision.steps || [];
+  const headline = decision.killed
+    ? "به‌خاطر افت موجودی طلا، خرید جدید متوقف است."
+    : steps.length
+      ? "برای نزدیک شدن به هدف، این جابه‌جایی‌ها پیشنهاد می‌شود. اختلاف قیمت سود قطعی نیست."
+      : "ترکیب فعلی با هدف یکی است. معامله جدیدی پیشنهاد نمی‌شود.";
+  const stepRows = steps.length
+    ? `<div class="table-scroll"><table>
+        <tr><th>دارایی</th><th>کار</th><th>ارزش الان</th><th>هدف</th><th>فاصله</th><th>دلیل</th></tr>
+        ${steps.map((row) => `<tr>
+          <td>${esc(BUCKETS[row.bucket] || row.bucket)}</td>
+          <td class="${esc(row.action)}">${esc(SIDES[row.action] || ACTIONS[String(row.action || "").toUpperCase()] || row.action)}</td>
+          <td dir="ltr">${fmt(row.now_toman, 0)}</td>
+          <td dir="ltr">${fmt(row.target_toman, 0)}</td>
+          <td dir="ltr" class="${tone(row.gap_toman)}">${signed(row.gap_toman, 0)}</td>
+          <td>${reasonHtml(row.reason || "")}</td>
+        </tr>`).join("")}
+      </table></div>`
+    : "";
+  document.getElementById("decision").innerHTML = `<h2>تصمیم این نوبت: ${esc(ACTIONS[decision.action] || "—")}</h2><p>${esc(headline)}</p>${stepRows}`;
+}
+
 function render(body) {
+  lastBody = body;
   const k = body.kpis || {};
   const banner = document.getElementById("banner");
   if (body.origin === "synthetic") {
@@ -358,6 +521,9 @@ function render(body) {
     tile("صرف احتمالی", fmt(k.edge_bps, 1)),
   ].join("");
   renderAllocation(k.allocation || []);
+
+  renderDesk(body.books || {});
+  if (!marketVisible()) return;
 
   const s = body.series || { ts: [] };
   const first = Date.parse((s.ts || [])[0] || "");
@@ -425,6 +591,21 @@ function render(body) {
         .join("")}</table>`
     : '<p class="empty">هنوز منبعی گزارش نداده است.</p>';
 }
+
+document.getElementById("desk").addEventListener("click", (event) => {
+  const button = event.target.closest("button");
+  if (!button || !button.dataset.desk) return;
+  const name = button.dataset.desk;
+  document.querySelectorAll("[data-panel]").forEach((panel) => {
+    panel.classList.toggle("hidden", panel.dataset.panel !== name);
+  });
+  document.querySelectorAll("#desk button").forEach((item) => {
+    const on = item === button;
+    item.classList.toggle("on", on);
+    item.setAttribute("aria-pressed", on ? "true" : "false");
+  });
+  if (name === "market" && lastBody) render(lastBody);
+});
 
 let seen = "";
 

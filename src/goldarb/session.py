@@ -14,6 +14,7 @@ from goldarb.observe import bar_observation, observation_from_payload, observati
 from goldarb.providers.hub import ProviderHub
 from goldarb.storage.sqlite_repo import Repository
 from goldarb.strategy.allocate import allocate
+from goldarb.strategy.arbitrage import assess
 from goldarb.strategy.decide import decide
 
 log = logging.getLogger("goldarb.session")
@@ -72,6 +73,7 @@ def payload_from(obs: Observation, feat, portfolio: Portfolio, signal: Signal, o
     }
     if settings is not None:
         body["allocation"] = allocate(obs, feat, portfolio, signal, settings)
+        body["arb"] = assess(obs, portfolio, settings)
     return body
 
 

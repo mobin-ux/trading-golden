@@ -80,6 +80,10 @@ def _venue_room(portfolio: Portfolio, obs: Observation, instrument: str, setting
     from goldarb.analytics.features import domestic_pure, intl_pure
 
     cap = float(settings.strategy["max_venue_weight"])
+    # A full weight is the whole cash pile. Valuing that cash at the richer
+    # market would stop the buy before the cheaper gold is fully accumulated.
+    if cap >= 1:
+        return None
     price = domestic_pure(obs) or intl_pure(obs)[0]
     if price is None or price <= 0:
         return None

@@ -129,6 +129,13 @@ function reason(text) {
     [/^deploy into (.+), the cheapest pure gram after the fee$/, (_, name) => `ورود به ${venue(name)}؛ ارزان‌ترین گرم خالص بعد از کارمزد.`],
     [/^cash does not beat inflation here \(([-0-9.]+) bps versus ([-0-9.]+) bps\)$/, (_, wait, drift) => `نگه داشتن نقد اینجا تورم را جبران نمی‌کند (${num(wait)} در برابر ${num(drift)}).`],
     [/^smaller discrepancy is visible \(z=([-0-9.]+)\) but it stays inside the entry band$/, (_, z) => `اختلاف کوچک دیده می‌شود (${num(z)}) اما هنوز به حد ورود نرسیده و معامله نمی‌شود.`],
+    [/^Tehran gold is ([-0-9.]+) percent rich versus token gold$/, (_, n) => `طلای تهران ${num(n)} درصد از طلای توکن گران‌تر است.`],
+    [/^Tehran gold is ([-0-9.]+) percent cheap versus token gold$/, (_, n) => `طلای تهران ${num(n)} درصد از طلای توکن ارزان‌تر است.`],
+    [/^cross-spread z=([-0-9.]+)$/, (_, z) => `نمره فاصله از میانگین ${num(z)} است و خودش دلیل جابه‌جایی نیست.`],
+    [/^move (.+) into (.+): the round trip adds ([-0-9.]+) percent of gold weight after costs$/, (_, source, target, gain) => `از ${venue(source)} به ${venue(target)} بروید. این رفت‌وبرگشت بعد از هزینه حدود ${num(gain)} درصد به وزن طلا اضافه می‌کند.`],
+    [/^the other market does not add gold weight after costs$/, () => "بازار دیگر، بعد از کارمزد و اختلاف خریدوفروش، وزن طلا را زیاد نمی‌کند."],
+    [/^deploy into (.+), the cheaper pure gram; cash does not add gold weight$/, (_, name) => `ورود به ${venue(name)}؛ این بازار گرم خالص ارزان‌تری می‌دهد و نگه داشتن تومان وزن طلا را زیاد نمی‌کند.`],
+    [/^change when a round trip adds more than ([-0-9.]+) bp of gold weight after costs$/, (_, margin) => `اگر رفت‌وبرگشت بعد از هزینه بیش از ${num(margin)} در ده‌هزار به وزن طلا اضافه کند، سرمایه جابه‌جا می‌شود.`],
     [/^spot gold is unavailable, so the futures print is shown and is not traded$/, () => "انس نقدی در دسترس نیست. قیمت آتی فقط نمایش داده می‌شود و با آن معامله نمی‌کنیم."],
     [/^BRSAPI_KEY is not set$/, () => "کلید منبع بازار تنظیم نشده است."],
     [/^NAVASAN_KEY is not set$/, () => "کلید نوسان تنظیم نشده است."],
@@ -462,11 +469,14 @@ function renderDesk(book) {
     : '<p class="empty">هنوز معامله‌ای ثبت نشده است.</p>';
 
   const steps = decision.steps || [];
+  const arb = (lastBody && lastBody.arb) || {};
   const headline = decision.killed
     ? "به‌خاطر افت موجودی طلا، خرید جدید متوقف است."
-    : steps.length
-      ? "برای نزدیک شدن به هدف، این جابه‌جایی‌ها پیشنهاد می‌شود. اختلاف قیمت سود قطعی نیست."
-      : "ترکیب فعلی با هدف یکی است. معامله جدیدی پیشنهاد نمی‌شود.";
+    : arb.clears
+      ? `طلا را از ${venue(arb.move_from)} به ${venue(arb.move_to)} ببرید. این جابه‌جایی بعد از هزینه حدود ${fmt(arb.gain_pct, 2)} درصد به وزن طلا اضافه می‌کند.`
+      : steps.length
+        ? "برای نزدیک شدن به هدف، این جابه‌جایی‌ها پیشنهاد می‌شود. اختلاف قیمت سود قطعی نیست."
+        : "بعد از هزینه، جابه‌جایی وزن طلا را زیاد نمی‌کند.";
   const stepRows = steps.length
     ? `<div class="table-scroll"><table>
         <tr><th>دارایی</th><th>کار</th><th>ارزش الان</th><th>هدف</th><th>فاصله</th><th>دلیل</th></tr>
@@ -481,6 +491,33 @@ function renderDesk(book) {
       </table></div>`
     : "";
   document.getElementById("decision").innerHTML = `<h2>تصمیم این نوبت: ${esc(ACTIONS[decision.action] || "—")}</h2><p>${esc(headline)}</p>${stepRows}`;
+}
+
+function renderArb(arb) {
+  const host = document.getElementById("arb");
+  if (!host) return;
+  if (!arb || (arb.cross_pct == null && arb.spot_pct == null && arb.token_pct == null && arb.gain_pct == null)) {
+    host.innerHTML = '<p class="empty">هنوز قیمت دو بازار برای سنجش حباب کافی نیست.</p>';
+    return;
+  }
+  const move = arb.clears
+    ? `از ${venue(arb.move_from)} به ${venue(arb.move_to)}؛ هر ۱۰۰ گرم خالص حدود ${fmt(arb.gain_pct, 2)} گرم بیشتر`
+    : "بعد از کارمزد و اختلاف خریدوفروش، جابه‌جایی وزن طلا را زیاد نمی‌کند";
+  const bubble = (value, rich, cheap) => {
+    if (value == null || !Number.isFinite(Number(value))) return ["", ""];
+    if (value > 0) return [rich, "sell"];
+    if (value < 0) return [cheap, "buy"];
+    return ["هم‌قیمت", ""];
+  };
+  const cross = bubble(arb.cross_pct, "تهران گران‌تر است", "تهران ارزان‌تر است");
+  const spot = bubble(arb.spot_pct, "۱۸ عیار از انس نقدی گران‌تر است", "۱۸ عیار از انس نقدی ارزان‌تر است");
+  const token = bubble(arb.token_pct, "پکس‌گلد از انس گران‌تر است", "پکس‌گلد از انس ارزان‌تر است");
+  host.innerHTML = [
+    tile("حباب تهران نسبت به توکن", arb.cross_pct == null ? "—" : fmt(arb.cross_pct, 2) + "٪", cross[0], cross[1]),
+    tile("حباب تهران نسبت به انس", arb.spot_pct == null ? "—" : fmt(arb.spot_pct, 2) + "٪", spot[0], spot[1]),
+    tile("حباب توکن نسبت به انس", arb.token_pct == null ? "—" : fmt(arb.token_pct, 2) + "٪", token[0], token[1]),
+    tile("جابه‌جایی سرمایه", arb.clears ? "انجام شود" : "نگه دارید", move, arb.clears ? "buy" : ""),
+  ].join("");
 }
 
 function render(body) {
@@ -501,6 +538,7 @@ function render(body) {
   }
   document.getElementById("clock").textContent = k.ts ? when(k.ts) : "منتظر اولین قیمت";
   document.getElementById("status").innerHTML = statusHtml(k, body.storage);
+  renderArb(body.arb);
   document.getElementById("quotes").innerHTML = [
     tile("طلای ۱۸ عیار، تومان هر گرم", fmt(k.gold_18k, 0)),
     tile("تتر، تومان", fmt(k.usdt, 0)),

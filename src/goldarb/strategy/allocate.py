@@ -151,12 +151,9 @@ def _rows(
         or cleaned["intl"] > intl_now + 1
         or cleaned["usdt"] > 1
     )
-    entry_z = float(settings.strategy["entry_z"])
     margin = float(settings.strategy["margin_bps"])
     risk = _risk(feat, settings)
-    trigger = (
-        f"change when z crosses back inside ±{entry_z:.2f}, or the edge falls under the {margin:.0f} bp margin"
-    )
+    trigger = f"change when a round trip adds more than {margin:.0f} bp of gold weight after costs"
     edge = signal.expected_edge_bps if signal.action in {"BUY", "SELL"} else None
     rows = []
     for name in BUCKETS:

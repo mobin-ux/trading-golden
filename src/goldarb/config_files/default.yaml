@@ -29,7 +29,7 @@ strategy:
   cooldown_bars: 3
   vol_target: 0.02
   ewma_lambda: 0.94
-  max_venue_weight: 0.85
+  max_venue_weight: 1.0
   max_gram_drawdown: 0.12
   vr_q: 5
   corr_window: 30

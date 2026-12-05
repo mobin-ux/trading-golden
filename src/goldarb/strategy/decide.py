@@ -1,19 +1,11 @@
-"""Relative-value decisions. A price gap is not a trade until it clears costs and the risk gates."""
+"""Gold-weight decisions. Capital moves only when the round trip adds pure grams after costs."""
 
 from __future__ import annotations
-
-import math
 
 from goldarb.config import Settings
 from goldarb.constants import OZ_GRAMS, PURITY_18K
 from goldarb.models import Features, Leg, Observation, Portfolio, Signal
-
-INTL = ("paxg", "xaut")
-
-
-def inflation_bps(annual: float, horizon_bars: float, bar_seconds: int) -> float:
-    years = max(horizon_bars, 0) * bar_seconds / (365.25 * 86400)
-    return ((1 + annual) ** years - 1) * 10000
+from goldarb.strategy.arbitrage import assess, gram_gain
 
 
 def _fee_rate(instrument: str, settings: Settings) -> float:
@@ -90,21 +82,6 @@ def holdings(portfolio: Portfolio) -> list[str]:
     return found
 
 
-def _round_trip_bps(settings: Settings, source: str | None, target: str) -> float:
-    costs = settings.costs
-    spreads = costs["half_spread_bps"]
-
-    def one(name: str) -> float:
-        key = "gold_18k" if name == "gold_18k" else name
-        fee = costs["domestic_fee_bps"] if name == "gold_18k" else costs["nobitex_fee_bps"]
-        return float(fee) + float(spreads.get(key, 15))
-
-    total = one(target)
-    if source:
-        total += one(source)
-    return total
-
-
 def _confidence(feat: Features, obs: Observation, settings: Settings) -> float:
     entry = float(settings.strategy["entry_z"])
     score = 0.5
@@ -122,30 +99,7 @@ def _confidence(feat: Features, obs: Observation, settings: Settings) -> float:
     return max(0.05, min(0.95, score))
 
 
-def _edge(feat: Features, settings: Settings, source: str | None, target: str, bar_seconds: int) -> tuple[float, float]:
-    """Expected mean-reversion edge in bps after costs and the required margin. Also returns the horizon."""
-    margin = float(settings.strategy["margin_bps"])
-    if (
-        feat.x is None
-        or feat.theta is None
-        or feat.phi is None
-        or feat.phi <= 0
-        or feat.phi >= 0.999
-        or feat.half_life is None
-    ):
-        return -margin, float(settings.strategy["default_horizon_bars"])
-    horizon = min(max(feat.half_life, 1.0), float(settings.strategy["max_horizon_bars"]))
-    kappa = -math.log(feat.phi)
-    move = abs(feat.x - feat.theta) * (1 - math.exp(-kappa * horizon))
-    costs = _round_trip_bps(settings, source, target)
-    return move * 10000 - costs, horizon
-
-
 def _signal(action: str, legs: tuple[Leg, ...], feat: Features, obs: Observation, settings: Settings, edge: float, reasons: list[str], ts) -> Signal:
-    near = float(settings.strategy.get("near_miss_z", 0.75))
-    entry = float(settings.strategy["entry_z"])
-    if feat.z is not None and near <= abs(feat.z) < entry:
-        reasons.append(f"smaller discrepancy is visible (z={feat.z:.2f}) but it stays inside the entry band")
     if action in {"BUY", "SELL"}:
         reasons.append(
             "This is not a risk-free gap. Fees, the book, settlement, purity, and any futures or token basis can keep it open."
@@ -158,14 +112,6 @@ def _signal(action: str, legs: tuple[Leg, ...], feat: Features, obs: Observation
         reasons=tuple(reasons),
         ts=ts,
     )
-
-
-def _vol_fraction(feat: Features, settings: Settings) -> float:
-    vol = feat.ewma_vol or 0.0
-    target = float(settings.strategy["vol_target"])
-    if vol <= 1e-8:
-        return 1.0
-    return max(0.0, min(1.0, target / vol))
 
 
 def decide(
@@ -208,77 +154,41 @@ def decide(
             return _signal("HOLD", (), feat, obs, settings, 0.0, reasons, obs.ts)
         return _signal("WAIT", (), feat, obs, settings, 0.0, reasons, obs.ts)
 
-    venues = available_venues(obs)
-    if not venues:
+    plan = assess(obs, portfolio, settings)
+    if plan["cheap"] is None and not held:
         reasons.append("no venue passed the session and quality gates")
         return _signal("WAIT", (), feat, obs, settings, 0.0, reasons, obs.ts)
-    target_cheap = cheapest(obs, settings, venues)
-    entry = float(settings.strategy["entry_z"])
-    fraction = _vol_fraction(feat, settings)
-    if fraction <= 0.05:
-        reasons.append("volatility scaling cut size below the floor")
-        return _signal("WAIT", (), feat, obs, settings, 0.0, reasons, obs.ts)
+    if plan["cross_pct"] is not None:
+        side = "rich" if plan["cross_pct"] > 0 else "cheap"
+        reasons.append(f"Tehran gold is {abs(plan['cross_pct']):.2f} percent {side} versus token gold")
+    if feat.z is not None:
+        reasons.append(f"cross-spread z={feat.z:.2f}")
 
-    reversion_target = None
-    if feat.z is not None and feat.z >= entry:
-        intl = [name for name in INTL if name in venues]
-        reversion_target = cheapest(obs, settings, intl) if intl else None
-        reasons.append(f"cross-spread z={feat.z:.2f}: domestic gold is rich versus international")
-    elif feat.z is not None and feat.z <= -entry:
-        if "gold_18k" in venues:
-            reversion_target = "gold_18k"
-            reasons.append(f"cross-spread z={feat.z:.2f}: domestic gold is cheap versus international")
-        else:
-            reasons.append("domestic looks cheap, but the Tehran session is closed or the quote is bad")
-
-    if reversion_target:
-        source = next((name for name in held if name != reversion_target), None)
-        if held and reversion_target in held and (source is None or source == reversion_target):
-            reasons.append(f"already in {reversion_target}")
-            return _signal("HOLD", (), feat, obs, settings, 0.0, reasons, obs.ts)
-        blocked = [name for name in held if name != reversion_target and not venue_open(obs, name)]
-        if blocked:
-            reasons.append(f"switch needs to exit {', '.join(blocked)}, and that session is closed")
-            return _signal("HOLD", (), feat, obs, settings, 0.0, reasons, obs.ts)
-        edge, _horizon = _edge(feat, settings, source, reversion_target, obs.bar_seconds)
-        margin = float(settings.strategy["margin_bps"])
-        if edge > margin and (not held or source is not None):
-            legs_list: list[Leg] = []
-            for name in held:
-                if name != reversion_target:
-                    legs_list.append(Leg("sell", name, 1.0))
-            if not held or legs_list:
-                legs_list.append(Leg("buy", reversion_target, fraction))
-                action = "BUY" if not held else "SELL"
-                if feat.half_life:
-                    reasons.append(f"OU half-life is {feat.half_life:.1f} bars")
-                reasons.append(f"expected edge {edge:.1f} bps after costs, versus a {margin:.0f} bp margin")
-                if feat.lead_lag_beta is not None and abs(feat.lead_lag_beta) < 0.5:
-                    reasons.append(f"domestic looks sticky versus international gold (beta {feat.lead_lag_beta:.2f})")
-                return _signal(action, tuple(legs_list), feat, obs, settings, edge, reasons, obs.ts)
-        if held:
-            reasons.append(f"mean reversion does not clear costs (edge {edge:.1f} bps)")
-            return _signal("HOLD", (), feat, obs, settings, edge, reasons, obs.ts)
+    margin = float(settings.strategy["margin_bps"]) / 10000
+    if plan["clears"] and plan["move_to"]:
+        target = str(plan["move_to"])
+        legs_list: list[Leg] = []
+        for name in held:
+            if name == target or not venue_open(obs, name) or not quality_ok(obs, name):
+                continue
+            gain = gram_gain(obs, name, target, settings)
+            if gain is not None and gain > margin:
+                legs_list.append(Leg("sell", name, 1.0))
+        if legs_list:
+            legs_list.append(Leg("buy", target, 1.0))
+            gain_pct = float(plan["gain_pct"] or 0.0)
+            reasons.append(
+                f"move {plan['move_from']} into {target}: the round trip adds {gain_pct:.2f} percent of gold weight after costs"
+            )
+            return _signal("SELL", tuple(legs_list), feat, obs, settings, gain_pct * 100, reasons, obs.ts)
 
     if held:
-        reasons.append("no switch clears the cost margin; keep the current metal")
-        return _signal("HOLD", (), feat, obs, settings, 0.0, reasons, obs.ts)
+        blocked = [name for name in held if not venue_open(obs, name) and plan["cheap"] not in held]
+        if blocked:
+            reasons.append(f"switch needs to exit {', '.join(blocked)}, and that session is closed")
+        else:
+            reasons.append("the other market does not add gold weight after costs")
+        return _signal("HOLD", (), feat, obs, settings, float(plan["gain_pct"] or 0.0), reasons, obs.ts)
 
-    # Flat. Deploy into the cheapest venue unless waiting beats inflation.
-    horizon = feat.half_life or float(settings.strategy["default_horizon_bars"])
-    horizon = min(max(horizon, 1.0), float(settings.strategy["max_horizon_bars"]))
-    drift = inflation_bps(settings.inflation_annual, horizon, obs.bar_seconds)
-    waiting = 0.0
-    if feat.momentum_x is not None and target_cheap == "gold_18k" and feat.momentum_x < 0:
-        waiting = -feat.momentum_x * 10000
-    if feat.momentum_x is not None and target_cheap in INTL and feat.momentum_x > 0:
-        waiting = feat.momentum_x * 10000
-    if waiting > drift:
-        reasons.append(
-            f"cash stays put: waiting is worth about {waiting:.1f} bps, above {drift:.1f} bps of Toman inflation over the horizon"
-        )
-        return _signal("HOLD", (), feat, obs, settings, waiting - drift, reasons, obs.ts)
-    assert target_cheap is not None
-    reasons.append(f"deploy into {target_cheap}, the cheapest pure gram after the fee")
-    reasons.append(f"cash does not beat inflation here ({waiting:.1f} bps versus {drift:.1f} bps)")
-    return _signal("BUY", (Leg("buy", target_cheap, fraction),), feat, obs, settings, drift, reasons, obs.ts)
+    reasons.append(f"deploy into {plan['cheap']}, the cheaper pure gram; cash does not add gold weight")
+    return _signal("BUY", (Leg("buy", str(plan["cheap"]), 1.0),), feat, obs, settings, 0.0, reasons, obs.ts)

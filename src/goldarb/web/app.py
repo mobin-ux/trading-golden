@@ -42,6 +42,31 @@ class _Window:
         return True
 
 
+def _arb(latest: dict | None) -> dict | None:
+    """The plan stored with the tick, or the same math on an older tick that has only mids."""
+    if not latest:
+        return None
+    stored = latest.get("arb")
+    if isinstance(stored, dict):
+        return stored
+    try:
+        from goldarb.config import load_settings
+        from goldarb.models import Portfolio
+        from goldarb.observe import observation_from_payload
+        from goldarb.strategy.arbitrage import assess
+
+        obs = observation_from_payload(latest)
+        book = Portfolio(
+            cash_toman=float(latest.get("cash") or 0),
+            grams_18k=float(latest.get("grams_18k") or 0),
+            paxg_oz=float(latest.get("paxg_oz") or 0),
+            xaut_oz=float(latest.get("xaut_oz") or 0),
+        )
+        return assess(obs, book, load_settings())
+    except Exception:
+        return None
+
+
 def create_app(repo: Repository, rate_per_minute: int = 120, refresh=None) -> FastAPI:
     app = FastAPI(title="گلدآرب")
     limiter = _Window(rate_per_minute)
@@ -95,6 +120,7 @@ def create_app(repo: Repository, rate_per_minute: int = 120, refresh=None) -> Fa
         return {
             "origin": origin,
             "score": score,
+            "arb": _arb(latest),
             "kpis": latest,
             "series": {
                 "ts": [row.get("ts") for row in ticks],

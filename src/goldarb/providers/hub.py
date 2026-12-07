@@ -6,6 +6,8 @@ import asyncio
 import logging
 from datetime import datetime, timezone
 
+import httpx
+
 from goldarb.config import Settings
 from goldarb.models import ProviderStatus, RawQuote
 from goldarb.parsers.brsapi import parse_brsapi
@@ -24,6 +26,15 @@ from goldarb.parsers.xau import (
 from goldarb.providers.http import CircuitBreaker, HttpJson
 
 log = logging.getLogger("goldarb.providers")
+
+
+def _soft_failure(exc: Exception) -> str:
+    """A source this server cannot use. It is not a bad price."""
+    if isinstance(exc, httpx.HTTPStatusError) and exc.response is not None and exc.response.status_code == 451:
+        return "not offered in this region"
+    if isinstance(exc, httpx.TransportError):
+        return "unreachable"
+    return ""
 
 NOBITEX_SYMBOLS = ("USDTIRT", "PAXGIRT", "XAUTIRT", "PAXGUSDT")
 
@@ -67,7 +78,10 @@ class ProviderHub:
                 ts=datetime.now(timezone.utc),
             )
         except Exception as exc:
-            detail = str(exc)[:240]
+            soft = _soft_failure(exc)
+            if soft:
+                return self._skip(name, soft)
+            detail = str(exc).strip()[:240] or exc.__class__.__name__
             for secret in self.settings.secrets.values():
                 if secret:
                     detail = detail.replace(secret, "***")

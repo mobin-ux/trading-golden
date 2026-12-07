@@ -189,7 +189,11 @@ def create_app(repo: Repository, rate_per_minute: int = 120, refresh=None) -> Fa
             "signals": repo.signals(25),
             "trades": fills[:25],
             "books": _book(ticks, fills, mandate, marks, latest),
-            "providers": repo.provider_rows(),
+            "providers": [
+                row
+                for row in repo.provider_rows()
+                if not (row.get("state") == "skipped" and "is not set" in str(row.get("detail") or ""))
+            ],
             "storage": repo.status() if hasattr(repo, "status") else None,
         }
 

@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from goldarb.execution.paper import execute
 from goldarb.models import Features, Observation, Portfolio
 from goldarb.strategy.arbitrage import assess, gram_gain
-from goldarb.strategy.decide import decide
+from goldarb.strategy.decide import decide, stake_fraction
 
 ASOF = datetime(2026, 6, 6, 12, tzinfo=timezone.utc)
 QUALITY = {"gold_18k": "good", "paxg_toman": "good", "xaut_toman": "bad", "xau_usd": "good", "usd_free": "good", "usdt": "good"}
@@ -87,6 +87,19 @@ def test_flat_cash_buys_the_cheaper_gold_instead_of_waiting_in_toman(settings):
     assert signal.legs[0].instrument == "paxg"
     assert signal.legs[0].fraction == 1.0
     assert any("cash does not add gold weight" in reason for reason in signal.reasons)
+
+
+def test_stake_grows_with_the_gap_and_a_wide_one_uses_the_whole_book(settings):
+    margin = float(settings.strategy["margin_bps"]) / 10000
+    assert stake_fraction(margin * 2, settings) < 1
+    assert stake_fraction(margin * 8, settings) == 1.0
+
+
+def test_a_wide_gap_trades_before_the_spread_model_is_ready(settings):
+    signal = decide(Features(ready=False), _obs(), Portfolio(cash_toman=1_000_000), settings, 3)
+    assert signal.action == "BUY"
+    assert signal.legs[0].instrument == "paxg"
+    assert signal.legs[0].fraction == 1.0
 
 
 def test_a_closed_tehran_session_does_not_sell_the_domestic_grams(settings):

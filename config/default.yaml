@@ -109,21 +109,21 @@ providers:
     enabled: true
     url: https://api.gold-api.com/price/XAU
     proxy: null
-    timeout_seconds: 12
-    retries: 2
+    timeout_seconds: 4
+    retries: 1
   swissquote:
     enabled: true
     url: https://forex-data-feed.swissquote.com/public-quotes/bboquotes/instrument/XAU/USD
     profile: prime
     proxy: null
-    timeout_seconds: 12
-    retries: 3
+    timeout_seconds: 4
+    retries: 1
   binance:
     enabled: true
     url: https://data-api.binance.vision/api/v3/ticker/bookTicker?symbol=PAXGUSDT
     proxy: null
-    timeout_seconds: 12
-    retries: 2
+    timeout_seconds: 4
+    retries: 1
   yahoo:
     enabled: true
     url: https://query1.finance.yahoo.com/v8/finance/chart/GC=F?interval=1m&range=1d

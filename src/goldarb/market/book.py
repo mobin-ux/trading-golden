@@ -16,10 +16,10 @@ from goldarb.units import eighteen_k_from_mesghal
 
 
 XAU_TIERS = (
-    ("spot", {"swissquote", "goldspot", "goldapi", "metalsdev"}),
+    ("spot", {"swissquote", "tgju", "goldspot", "goldapi", "metalsdev"}),
     ("futures", {"yahoo"}),
 )
-SPOT_PRIORITY = ("swissquote", "goldspot", "goldapi", "metalsdev")
+SPOT_PRIORITY = ("swissquote", "tgju", "goldspot", "goldapi", "metalsdev")
 
 
 class MarketBook:

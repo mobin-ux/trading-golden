@@ -66,6 +66,17 @@ def test_spot_sources_agree_and_a_futures_print_stays_out(settings):
     assert "swissquote" in state.sources and "goldspot" in state.sources
 
 
+def test_tgju_ounce_is_spot_and_futures_stay_out(settings):
+    now = datetime(2026, 12, 7, 1, 20, tzinfo=timezone.utc)
+    ounce = RawQuote("xau_usd", "tgju", "USD", now, last=3781.62)
+    futures = RawQuote("xau_usd", "yahoo", "USD", now, last=3900, basis="futures")
+    state = MarketBook(settings).build([ounce, futures], now)["xau_usd"]
+    assert state.basis is None
+    assert state.mid == 3781.62
+    assert "tgju" in state.sources
+    assert "yahoo" not in state.sources
+
+
 def test_futures_is_only_a_labelled_fallback(settings):
     now = datetime(2026, 12, 4, 12, tzinfo=timezone.utc)
     futures = RawQuote("xau_usd", "yahoo", "USD", now, last=3900, basis="futures")

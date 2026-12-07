@@ -46,15 +46,17 @@ def _fast(settings):
 
 def test_future_data_does_not_change_past_decisions(settings):
     bars = generate_synthetic(160, seed=11)
-    original = run_backtest(bars, settings)
+    # A latched kill switch would hide a later price change. This test is about causality.
+    loose = replace(settings, strategy={**settings.strategy, "max_gram_drawdown": 0.99})
+    original = run_backtest(bars, loose)
     cut = 90
     mutated = []
     for i, bar in enumerate(bars):
         if i < cut:
             mutated.append(bar)
         else:
-            mutated.append(replace(bar, gold_18k=bar.gold_18k * 1.35, paxg_toman=bar.paxg_toman * 0.72))
-    changed = run_backtest(mutated, settings)
+            mutated.append(replace(bar, gold_18k=bar.gold_18k * 0.72, paxg_toman=bar.paxg_toman * 1.35))
+    changed = run_backtest(mutated, loose)
     assert [(item.action, item.reasons) for item in original.signals[:cut]] == [
         (item.action, item.reasons) for item in changed.signals[:cut]
     ]

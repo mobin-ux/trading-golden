@@ -80,7 +80,11 @@ function tehranParts(date) {
 
 function when(ts, withTime = true) {
   if (!ts) return "";
-  const date = new Date(ts);
+  let text = String(ts).trim();
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(text) && !/[zZ]$/.test(text) && !/[+-]\d{2}:\d{2}$/.test(text)) {
+    text += "Z";
+  }
+  const date = new Date(text);
   if (Number.isNaN(date.getTime())) return faDigits(String(ts).slice(0, 16));
   const parts = tehranParts(date);
   const [jy, jm, jd] = gregorianToJalali(Number(parts.year), Number(parts.month), Number(parts.day));
@@ -158,6 +162,9 @@ function reason(text) {
     [/^GOLDAPI_KEY is not set$/, () => "کلید قیمت جهانی تنظیم نشده است."],
     [/^METALS_DEV_KEY is not set$/, () => "کلید فلزات تنظیم نشده است."],
     [/^(\d+) quotes$/, (_, n) => `${num(n)} قیمت`],
+    [/^not offered in this region$/, () => "این منبع در این منطقه سرویس نمی‌دهد. قیمت توکن از نوبیتکس خوانده می‌شود."],
+    [/^unreachable$/, () => "از این سرور به این منبع وصل نمی‌شویم. انس نقدی از طلا و ارز خوانده می‌شود."],
+    [/^circuit open$/, () => "اتصال قطع است و کمی بعد دوباره تلاش می‌شود."],
     [/^warming up; unspent cash stays in reserve until the spread is estimated$/, () => "هنوز داده کافی جمع نشده است. پول خرج‌نشده تا مشخص شدن فاصله قیمت در ذخیره نقد می‌ماند."],
     [/^domestic gold is the cheaper pure gram after fees, so buy the 18k gram\. This is not a risk-free gap\.$/, () => "بعد از کارمزد، طلای داخل ارزان‌تر است؛ پس ۱۸ عیار بخرید. این اختلاف سود قطعی نیست."],
     [/^domestic gold is rich versus the token after costs, so sell the 18k gram\. This is not a risk-free gap\.$/, () => "بعد از هزینه، طلای داخل از توکن گران‌تر است؛ پس ۱۸ عیار بفروشید. این اختلاف سود قطعی نیست."],

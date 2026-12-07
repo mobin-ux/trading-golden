@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import time
 from pathlib import Path
 
@@ -43,6 +44,30 @@ class _Window:
             for old, _stamps in ranked[: len(self.hits) - self.max_keys]:
                 self.hits.pop(old, None)
         return True
+
+
+def _proxy_peer(host: str) -> bool:
+    text = host.strip()
+    if text.startswith("[") and text.endswith("]"):
+        text = text[1:-1]
+    try:
+        address = ipaddress.ip_address(text)
+    except ValueError:
+        return False
+    return address.is_private or address.is_loopback or address.is_link_local
+
+
+def client_key(request: Request) -> str:
+    """One visitor, even when the socket peer is the shared proxy in front of the app."""
+    peer = request.client.host if request.client else ""
+    if not _proxy_peer(peer):
+        return peer or "local"
+    forwarded = request.headers.get("x-forwarded-for") or ""
+    hops = [part.strip() for part in forwarded.split(",") if part.strip()]
+    if hops:
+        return hops[-1]
+    real = (request.headers.get("x-real-ip") or "").strip()
+    return real or peer or "local"
 
 
 def _arb(latest: dict | None) -> dict | None:
@@ -110,8 +135,7 @@ def create_app(repo: Repository, rate_per_minute: int = 120, refresh=None) -> Fa
     async def rate_limit(request: Request, call_next):
         path = request.url.path
         if path == "/" or path.startswith("/api"):
-            host = request.client.host if request.client else "local"
-            if not limiter.allow(host):
+            if not limiter.allow(client_key(request)):
                 return JSONResponse({"error": "درخواست بیش از حد است. کمی بعد دوباره تلاش کنید."}, status_code=429)
         return await call_next(request)
 

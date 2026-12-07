@@ -61,7 +61,7 @@ def test_durable_store_refuses_to_be_erased(tmp_path):
 
 
 def test_unreachable_postgres_falls_back_to_the_file_store(tmp_path, monkeypatch):
-    monkeypatch.setenv("DATABASE_URL", "postgresql://goldarb:goldarb@127.0.0.1:1/goldarb")
+    monkeypatch.setenv("DATABASE_URL", "postgresql://127.0.0.1:1/goldarb")
     from goldarb.storage import open_repository
 
     repo = open_repository(tmp_path / "fallback.sqlite")
@@ -71,7 +71,7 @@ def test_unreachable_postgres_falls_back_to_the_file_store(tmp_path, monkeypatch
 
 
 def test_hosted_page_opens_when_postgres_cannot_be_reached(tmp_path, monkeypatch):
-    monkeypatch.setenv("DATABASE_URL", "postgresql://goldarb:goldarb@127.0.0.1:1/goldarb")
+    monkeypatch.setenv("DATABASE_URL", "postgresql://127.0.0.1:1/goldarb")
     monkeypatch.setenv("GOLDARB_DB", str(tmp_path / "hosted.sqlite"))
     from fastapi.testclient import TestClient
 

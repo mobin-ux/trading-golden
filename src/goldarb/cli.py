@@ -21,6 +21,7 @@ from goldarb.logging_setup import configure_logging, log_event
 from goldarb.models import dumps_signal
 from goldarb.report_html import render_report
 from goldarb.session import Session, persist_backtest
+from goldarb.storage import open_repository
 from goldarb.storage.sqlite_repo import Repository
 from goldarb.web.app import create_app
 
@@ -69,7 +70,7 @@ def _print_backtest(result, settings: Settings, trials: int) -> None:
 def cmd_fetch_once(args) -> int:
     settings = _settings(args.db)
     configure_logging(settings.log_level)
-    repo = Repository(settings.db_path)
+    repo = open_repository(settings.db_path)
     session = Session(settings, repo)
     result = asyncio.run(session.fetch_once())
     signal = result["signal"]
@@ -104,7 +105,7 @@ def cmd_fetch_once(args) -> int:
 
 
 async def _serve(settings: Settings, serve_only: bool) -> None:
-    repo = Repository(settings.db_path)
+    repo = open_repository(settings.db_path)
     session = Session(settings, repo)
     app = create_app(repo)
     config = uvicorn.Config(app, host=settings.host, port=settings.port, log_level=settings.log_level.lower())

@@ -1,3 +1,4 @@
+import asyncio
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -107,6 +108,34 @@ def test_rate_limiter_drops_idle_clients():
     for i in range(40):
         assert window.allow(f"client-{i}")
     assert len(window.hits) <= 8
+
+
+def test_head_probes_get_an_empty_success(tmp_path):
+    client = TestClient(create_app(Repository(tmp_path / "head.sqlite")))
+    page = client.head("/")
+    assert page.status_code == 200
+    assert page.content == b""
+    health = client.head("/api/health")
+    assert health.status_code == 200
+    assert health.content == b""
+    style = client.head("/static/style.css")
+    assert style.status_code == 200
+
+
+async def test_a_slow_refresh_keeps_saving_after_the_page_returns():
+    from app import finish_step
+
+    done = asyncio.Event()
+
+    async def work():
+        await asyncio.sleep(0.05)
+        done.set()
+        return "saved"
+
+    task = asyncio.create_task(work())
+    assert await finish_step(task, wait_seconds=0.01) is None
+    await asyncio.wait_for(done.wait(), timeout=1)
+    assert task.result() == "saved"
 
 
 def test_dashboard_empty_state(tmp_path):

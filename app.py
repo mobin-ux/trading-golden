@@ -20,6 +20,8 @@ from goldarb.storage.sqlite_repo import Repository
 from goldarb.web.app import create_app
 
 log = logging.getLogger("goldarb.hosted")
+# The page should not wait on every source. A slow fetch keeps running and still saves.
+REFRESH_WAIT_SECONDS = 8.0
 
 
 def database_path() -> Path:
@@ -114,6 +116,25 @@ def _maintenance_app() -> FastAPI:
     return page
 
 
+def _note_refresh_failure(task: asyncio.Task) -> None:
+    if task.cancelled():
+        return
+    exc = task.exception()
+    if exc is not None:
+        log.error("live refresh failed (%s)", type(exc).__name__)
+
+
+async def finish_step(task: asyncio.Task, *, wait_seconds: float = REFRESH_WAIT_SECONDS):
+    """Let a slow quote fetch finish after the page has already been sent."""
+    try:
+        return await asyncio.wait_for(asyncio.shield(task), timeout=wait_seconds)
+    except TimeoutError:
+        if task.done():
+            return task.result()
+        task.add_done_callback(_note_refresh_failure)
+        return None
+
+
 def build_app() -> object:
     _prefer_project_config()
     try:
@@ -124,22 +145,29 @@ def build_app() -> object:
     store = _Store(database_path())
     lock = asyncio.Lock()
     last_attempt = 0.0
+    current: asyncio.Task | None = None
     interval = max(float(settings.refresh_seconds), 30.0)
 
     async def refresh() -> None:
-        nonlocal last_attempt
+        nonlocal last_attempt, current
         async with lock:
             now = time.monotonic()
-            if now - last_attempt < interval:
+            busy = current is not None and not current.done()
+            if busy or now - last_attempt < interval:
                 return
-            # Count the attempt before the network call. A timeout saves no tick,
-            # and the next visitor must not start another paid fetch immediately.
+            # Count the attempt before the network call. A timeout saves no tick
+            # yet, and the next visitor must not start another paid fetch.
             last_attempt = now
         try:
             session = store.session(settings)
             if not _stale(session):
                 return
-            await asyncio.wait_for(session.step(), timeout=8)
+            async with lock:
+                if current is not None and not current.done():
+                    return
+                current = asyncio.create_task(session.step())
+                task = current
+            await finish_step(task)
         except Exception as exc:
             log.error("live refresh failed (%s)", type(exc).__name__)
 

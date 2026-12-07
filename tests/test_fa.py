@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
 from goldarb.calendar_fa import format_jalali, gregorian_to_jalali, persian_digits
@@ -9,6 +9,15 @@ def test_known_jalali_day_from_the_tgju_history_fixture():
     assert gregorian_to_jalali(2026, 12, 3) == (1405, 9, 12)
     stamp = datetime(2026, 12, 3, 12, 0, tzinfo=ZoneInfo("Asia/Tehran"))
     assert format_jalali(stamp).startswith("۱۴۰۵/۰۹/۱۲")
+
+
+def test_jalali_clock_uses_tehran_not_utc():
+    # 21:00 UTC is 00:30 the next day in Tehran.
+    stamp = datetime(2026, 12, 6, 21, 0, tzinfo=timezone.utc)
+    text = format_jalali(stamp)
+    year, month, day = gregorian_to_jalali(2026, 12, 7)
+    assert text.startswith(persian_digits(f"{year:04d}/{month:02d}/{day:02d}"))
+    assert text.endswith(persian_digits("00:30"))
 
 
 def test_persian_digits_leave_signs_alone():

@@ -164,7 +164,10 @@ def parse_metalsdev(payload: dict, fetched_at: datetime | None = None) -> RawQuo
     ts = fetched_at
     stamp = payload.get("timestamp")
     if isinstance(stamp, str):
-        ts = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+        try:
+            ts = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+        except ValueError:
+            ts = fetched_at
     return RawQuote(
         instrument="xau_usd",
         source="metalsdev",

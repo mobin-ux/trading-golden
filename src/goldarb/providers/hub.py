@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import datetime, timezone
 
@@ -97,8 +98,8 @@ class ProviderHub:
             self.metalsdev(),
         ]
         quotes: list[RawQuote] = []
-        for batch in batches:
-            found, _status = await batch
+        # One slow source must not hold up the others. gather keeps this order.
+        for found, _status in await asyncio.gather(*batches):
             quotes.extend(found)
         return quotes, dict(self.status)
 
@@ -163,16 +164,22 @@ class ProviderHub:
             quotes: list[RawQuote] = []
             errors: list[str] = []
             started = datetime.now(timezone.utc)
-            for symbol in NOBITEX_SYMBOLS:
+            headers = {"Accept": "application/json", "User-Agent": "goldarb/0.1"}
+
+            async def one(symbol: str) -> tuple[RawQuote | None, str | None]:
                 spec = self.settings.symbols["nobitex_orderbook"][symbol]
                 url = cfg["orderbook_url"].format(symbol=symbol)
                 try:
-                    payload, _latency = await client.get_json(url, headers={"Accept": "application/json", "User-Agent": "goldarb/0.1"})
-                    quote = parse_nobitex_orderbook(payload, instrument=spec["instrument"], unit=spec["unit"])
-                    if quote:
-                        quotes.append(quote)
+                    payload, _latency = await client.get_json(url, headers=headers)
+                    return parse_nobitex_orderbook(payload, instrument=spec["instrument"], unit=spec["unit"]), None
                 except Exception as exc:
-                    errors.append(f"{symbol}:{exc.__class__.__name__}")
+                    return None, f"{symbol}:{exc.__class__.__name__}"
+
+            for quote, error in await asyncio.gather(*(one(symbol) for symbol in NOBITEX_SYMBOLS)):
+                if quote:
+                    quotes.append(quote)
+                elif error:
+                    errors.append(error)
             # Stats is the fallback when an orderbook (notably USDTIRT) is blocked.
             missing = {spec["instrument"] for spec in self.settings.symbols["nobitex_orderbook"].values()} - {q.instrument for q in quotes}
             if missing:

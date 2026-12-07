@@ -62,15 +62,31 @@ function gregorianToJalali(gy, gm, gd) {
   return [jy, jm, jd];
 }
 
+function tehranParts(date) {
+  const fmt = new Intl.DateTimeFormat("en-US", {
+    timeZone: "Asia/Tehran",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  });
+  const parts = {};
+  for (const part of fmt.formatToParts(date)) parts[part.type] = part.value;
+  if (parts.hour === "24") parts.hour = "00";
+  return parts;
+}
+
 function when(ts, withTime = true) {
   if (!ts) return "";
-  const match = String(ts).match(/(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})/);
-  if (!match) return faDigits(String(ts).slice(0, 16));
-  const [, year, month, day, hour, minute] = match.map(Number);
-  const [jy, jm, jd] = gregorianToJalali(year, month, day);
+  const date = new Date(ts);
+  if (Number.isNaN(date.getTime())) return faDigits(String(ts).slice(0, 16));
+  const parts = tehranParts(date);
+  const [jy, jm, jd] = gregorianToJalali(Number(parts.year), Number(parts.month), Number(parts.day));
   const pad = (n) => String(n).padStart(2, "0");
-  const date = faDigits(`${jy}/${pad(jm)}/${pad(jd)}`);
-  return withTime ? `${date} ${faDigits(`${pad(hour)}:${pad(minute)}`)}` : date;
+  const label = faDigits(`${jy}/${pad(jm)}/${pad(jd)}`);
+  return withTime ? `${label} ${faDigits(`${parts.hour}:${parts.minute}`)}` : label;
 }
 
 const ACTIONS = { BUY: "خرید", SELL: "فروش", HOLD: "نگهداری", WAIT: "انتظار" };

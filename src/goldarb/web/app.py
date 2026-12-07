@@ -201,4 +201,14 @@ def create_app(repo: Repository, rate_per_minute: int = 120, refresh=None) -> Fa
             return JSONResponse({"ok": False, "error": "خواندن دفتر ناموفق بود."}, status_code=500)
         return {"ok": True, "ticks": ticks}
 
+    @app.middleware("http")
+    async def head_as_get(request: Request, call_next):
+        # This FastAPI build lists only GET, so a HEAD probe would be a 405.
+        if request.method != "HEAD":
+            return await call_next(request)
+        request.scope["method"] = "GET"
+        response = await call_next(request)
+        headers = {key: value for key, value in response.headers.items() if key.lower() != "content-length"}
+        return Response(status_code=response.status_code, headers=headers)
+
     return app

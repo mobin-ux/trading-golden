@@ -43,6 +43,14 @@ class CircuitBreaker:
             self.open_until = now + timedelta(seconds=self.reset_seconds)
 
 
+def retryable(exc: Exception) -> bool:
+    """Permanent client errors will not succeed on the next try."""
+    if isinstance(exc, httpx.HTTPStatusError):
+        code = exc.response.status_code
+        return code == 408 or code == 429 or code >= 500
+    return True
+
+
 class HttpJson:
     def __init__(self, breaker: CircuitBreaker, proxy: str | None, timeout: float, retries: int) -> None:
         self.breaker = breaker
@@ -80,6 +88,8 @@ class HttpJson:
                 return payload, (time.perf_counter() - started) * 1000
             except Exception as exc:  # network, HTTP, JSON
                 last = exc
+                if not retryable(exc):
+                    break
                 if attempt + 1 < self.retries:
                     await asyncio.sleep(0.25 * (2**attempt))
         self.breaker.failure()

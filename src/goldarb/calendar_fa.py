@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from zoneinfo import ZoneInfo
 
 _DIGITS = str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹")
 
@@ -33,6 +34,8 @@ def persian_digits(value: object) -> str:
 
 
 def format_jalali(ts: datetime) -> str:
+    if ts.tzinfo is not None:
+        ts = ts.astimezone(ZoneInfo("Asia/Tehran"))
     jy, jm, jd = gregorian_to_jalali(ts.year, ts.month, ts.day)
     clock = f"{ts.hour:02d}:{ts.minute:02d}"
     return persian_digits(f"{jy:04d}/{jm:02d}/{jd:02d} {clock}")

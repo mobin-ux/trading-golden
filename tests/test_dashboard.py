@@ -32,7 +32,7 @@ def test_startup_does_not_open_postgres_and_the_page_still_loads(tmp_path, monke
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr("goldarb.config.ROOT", tmp_path)
     monkeypatch.delenv("GOLDARB_CONFIG_DIR", raising=False)
-    monkeypatch.setenv("DATABASE_URL", "postgresql://goldarb:goldarb@127.0.0.1:1/goldarb")
+    monkeypatch.setenv("DATABASE_URL", "postgresql://127.0.0.1:1/goldarb")
     monkeypatch.setenv("GOLDARB_DB", str(tmp_path / "hosted.sqlite"))
     opened: list[str] = []
 
@@ -134,6 +134,19 @@ def test_dashboard_empty_state(tmp_path):
     assert "نمای کلی" in page.text
     assert "سرمایه آزمایشی" in page.text
     assert 'id="arb"' in page.text
+
+
+def test_visitors_behind_one_proxy_do_not_share_a_limit(tmp_path):
+    app = create_app(Repository(tmp_path / "split.sqlite"), rate_per_minute=1)
+    one = TestClient(app, client=("10.0.0.8", 50000))
+    two = TestClient(app, client=("10.0.0.8", 50000))
+    assert one.get("/api/health", headers={"x-forwarded-for": "1.2.3.4, 1.1.1.1"}).status_code == 200
+    assert two.get("/api/health", headers={"x-forwarded-for": "9.9.9.9"}).status_code == 200
+    blocked = one.get("/api/health", headers={"x-forwarded-for": "8.8.4.4, 1.1.1.1"})
+    assert blocked.status_code == 429
+    direct = TestClient(app, client=("8.8.8.8", 50000))
+    assert direct.get("/api/health", headers={"x-forwarded-for": "1.0.0.1"}).status_code == 200
+    assert direct.get("/api/health", headers={"x-forwarded-for": "9.9.9.9"}).status_code == 429
 
 
 def test_api_rate_limit_answers_in_persian(tmp_path):

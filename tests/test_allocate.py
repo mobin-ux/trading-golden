@@ -56,6 +56,14 @@ def test_warmup_keeps_the_whole_cash_book_in_reserve(settings):
     assert next(row for row in rows if row["bucket"] == "irt")["action"] == "wait"
 
 
+def test_a_warmup_buy_still_moves_cash_into_gold(settings):
+    buy = Signal("BUY", (Leg("buy", "paxg", 1.0),), 0.4, 10, ("deploy",))
+    rows = {row["bucket"]: row for row in allocate(_obs(), _feat(ready=False), Portfolio(cash_toman=1_000_000), buy, settings)}
+    assert rows["intl"]["action"] == "buy"
+    assert rows["intl"]["amount_toman"] > 0
+    assert rows["reserve"]["amount_toman"] < 1_000_000
+
+
 def test_buy_and_a_cheap_usdt_move_different_shares(settings):
     calm = _feat(ewma_vol=0.005, usdt_gap_pct=2.0)
     buy = Signal("BUY", (Leg("buy", "gold_18k", 0.4),), 0.6, 20, ("deploy",))

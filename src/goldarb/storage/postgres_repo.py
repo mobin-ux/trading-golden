@@ -44,7 +44,7 @@ def connect(dsn: str):
         autocommit=True,
         row_factory=dict_row,
         prepare_threshold=None,
-        connect_timeout=2,
+        connect_timeout=5,
     )
 
 

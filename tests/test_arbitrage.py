@@ -102,6 +102,28 @@ def test_a_wide_gap_trades_before_the_spread_model_is_ready(settings):
     assert signal.legs[0].fraction == 1.0
 
 
+def test_a_flat_book_buys_gold_during_warmup_even_when_the_gap_is_small(settings):
+    pure = 900_000_000 / 31.1034768
+    gold = pure * 0.75
+    obs = _obs(
+        gold_18k=gold,
+        gold_18k_bid=gold * 0.999,
+        gold_18k_ask=gold * 1.001,
+        paxg_bid=900_000_000 * 0.999,
+        paxg_ask=900_000_000 * 1.001,
+    )
+    signal = decide(
+        Features(ready=False, notes=("warming up (1/30)",)),
+        obs,
+        Portfolio(cash_toman=100_000_000),
+        settings,
+        1,
+    )
+    assert signal.action == "BUY"
+    assert signal.legs[0].fraction == 1.0
+    assert signal.legs[0].instrument in {"gold_18k", "paxg"}
+
+
 def test_a_closed_tehran_session_does_not_sell_the_domestic_grams(settings):
     obs = _obs(in_tehran_hours=False)
     held = Portfolio(cash_toman=0, grams_18k=2)

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+from contextlib import asynccontextmanager
 import threading
 import time
 from datetime import datetime, timezone
@@ -171,7 +172,35 @@ def build_app() -> object:
         except Exception as exc:
             log.error("live refresh failed (%s)", type(exc).__name__)
 
-    return create_app(_RepoProxy(store), refresh=refresh)
+    hosted = create_app(_RepoProxy(store), refresh=refresh)
+
+    async def trade_loop() -> None:
+        # One shared step per refresh interval, even when nobody has the page open.
+        await asyncio.sleep(1)
+        while True:
+            try:
+                await refresh()
+            except Exception as exc:
+                log.error("trade loop failed (%s)", type(exc).__name__)
+            await asyncio.sleep(interval)
+
+    previous = hosted.router.lifespan_context
+
+    @asynccontextmanager
+    async def lifespan(app):
+        async with previous(app):
+            task = None
+            if not os.environ.get("PYTEST_CURRENT_TEST") and os.environ.get("GOLDARB_LIVE_LOOP") != "0":
+                task = asyncio.create_task(trade_loop())
+                app.state.trade_loop = task
+            try:
+                yield
+            finally:
+                if task is not None:
+                    task.cancel()
+
+    hosted.router.lifespan_context = lifespan
+    return hosted
 
 
 app = build_app()

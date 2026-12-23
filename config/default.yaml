@@ -25,6 +25,17 @@ strategy:
   min_history: 30
   entry_z: 1.25
   margin_bps: 15
+  # A new switch needs a wider edge than the margin used to keep the current metal.
+  entry_margin_bps: 25
+  degraded_margin_mult: 1.5
+  # A USDT gap versus the free dollar can move the token price without a gold edge.
+  usdt_gap_widen_pct: 1.0
+  usdt_gap_margin_mult: 1.5
+  trend_margin_mult: 1.25
+  # Next-tick fills can print worse than the signal bar. Keep that shortfall inside the hurdle.
+  slippage_bps: 10
+  # A one-tick gap is often a stale or unfillable print. Require the same cheaper gram twice.
+  confirm_bars: 2
   # Visible, not tradable. A smaller gap is reported, then still has to clear costs.
   near_miss_z: 0.75
   default_horizon_bars: 10

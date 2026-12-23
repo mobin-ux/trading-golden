@@ -5,7 +5,7 @@ from __future__ import annotations
 from goldarb.analytics.features import domestic_pure, intl_pure, level_facts
 from goldarb.config import Settings
 from goldarb.constants import OZ_GRAMS, PURITY_18K
-from goldarb.models import Observation, Portfolio
+from goldarb.models import Features, Observation, Portfolio
 
 VENUES = ("gold_18k", "paxg", "xaut")
 
@@ -107,8 +107,66 @@ def _best_move(obs: Observation, sources: list[str], targets: dict[str, float], 
     return best_gain, best_from, best_to
 
 
-def assess(obs: Observation, portfolio: Portfolio, settings: Settings) -> dict:
-    """Executable gold-weight plan, plus the international gap even when Tehran is shut."""
+def entry_hurdle(obs: Observation, settings: Settings, feat: Features | None = None) -> float:
+    """Stricter than the hold margin. A switch needs more edge than merely keeping the cheaper gram."""
+    strategy = settings.strategy
+    hold = float(strategy["margin_bps"]) / 10000
+    hurdle = max(hold, float(strategy.get("entry_margin_bps") or strategy["margin_bps"]) / 10000)
+    hurdle += float(strategy.get("slippage_bps") or 0.0) / 10000
+    watched = ("gold_18k", "paxg_toman", "xaut_toman", "xau_usd", "usdt", "usd_free")
+    if any(obs.quality.get(name) == "degraded" for name in watched):
+        hurdle *= float(strategy.get("degraded_margin_mult") or 1.0)
+    gap = None
+    if feat is not None and feat.usdt_gap_pct is not None:
+        gap = abs(float(feat.usdt_gap_pct))
+    elif obs.usdt and obs.usd_free and obs.usd_free > 0:
+        gap = abs(obs.usdt / obs.usd_free - 1.0) * 100.0
+    widen = float(strategy.get("usdt_gap_widen_pct") or 0.0)
+    if gap is not None and widen > 0 and gap >= widen:
+        hurdle *= float(strategy.get("usdt_gap_margin_mult") or 1.0)
+    if (
+        feat is not None
+        and feat.variance_ratio is not None
+        and feat.momentum_x is not None
+        and feat.x is not None
+        and feat.variance_ratio > float(strategy["vr_trend"])
+        and feat.momentum_x * feat.x > 0
+    ):
+        hurdle *= float(strategy.get("trend_margin_mult") or 1.0)
+    return hurdle
+
+
+def _book_side(obs: Observation, instrument: str, side: str) -> bool:
+    book = obs.books.get(instrument)
+    if not book:
+        return True
+    levels = book[0] if side == "sell" else book[1]
+    return any(level.price > 0 and level.qty > 0 for level in levels)
+
+
+def depth_ok(obs: Observation, source: str | None, target: str | None) -> bool:
+    """A visible book with no size on the needed side cannot fill the switch."""
+    if source and not _book_side(obs, source, "sell"):
+        return False
+    if target and not _book_side(obs, target, "buy"):
+        return False
+    return True
+
+
+def fx_disagrees(obs: Observation, settings: Settings, cross: float | None, spot: float | None) -> bool:
+    """A token gap that points the other way from spot, while USDT is away from cash dollars, is an FX event."""
+    if cross is None or spot is None or cross == 0 or spot == 0:
+        return False
+    if obs.quality.get("xau_usd") == "bad" or obs.quality.get("usd_free") == "bad":
+        return False
+    gap = None
+    if obs.usdt and obs.usd_free and obs.usd_free > 0:
+        gap = abs(obs.usdt / obs.usd_free - 1.0) * 100.0
+    widen = float(settings.strategy.get("usdt_gap_widen_pct") or 0.0)
+    return gap is not None and widen > 0 and gap >= widen and cross * spot < 0
+
+
+def _raw_assess(obs: Observation, portfolio: Portfolio, settings: Settings, feat: Features | None = None) -> dict:
     facts = level_facts(obs)
     dom = domestic_pure(obs)
     intl, _proxy = intl_pure(obs)
@@ -123,23 +181,31 @@ def assess(obs: Observation, portfolio: Portfolio, settings: Settings) -> dict:
     cheap_quoted = min(quoted_costs, key=quoted_costs.get) if quoted_costs else None
     held = _held(portfolio)
     tradable_held = [name for name in held if name in costs]
-    margin = float(settings.strategy["margin_bps"]) / 10000
+    hold_margin = float(settings.strategy["margin_bps"]) / 10000
+    hurdle = entry_hurdle(obs, settings, feat)
     best_gain, best_from, best_to = _best_move(obs, tradable_held, costs, settings)
-    clears = best_gain is not None and best_gain > margin
+    clears = best_gain is not None and best_gain > hurdle
     blocked_gain, blocked_from, blocked_to = _best_move(
         obs,
         [name for name in held if name not in tradable_held],
         costs,
         settings,
     )
-    session_blocked = (not clears) and blocked_gain is not None and blocked_gain > margin
+    session_blocked = (not clears) and blocked_gain is not None and blocked_gain > hurdle
     wait_for = None
     if cheap_quoted and cheap and cheap_quoted not in costs and cheap_quoted in quoted_costs:
         closed_cost = quoted_costs[cheap_quoted]
         open_cost = costs[cheap]
-        if closed_cost > 0 and open_cost / closed_cost - 1.0 > margin:
+        if closed_cost > 0 and open_cost / closed_cost - 1.0 > hurdle:
             wait_for = cheap_quoted
     shown_gain = best_gain if best_gain is not None else blocked_gain
+    fx_blocked = fx_disagrees(obs, settings, cross, facts["bubble_free_pct"])
+    depth_blocked = False
+    if clears and not depth_ok(obs, best_from, best_to):
+        depth_blocked = True
+    if fx_blocked or depth_blocked:
+        clears = False
+        session_blocked = False
     return {
         "cross_pct": cross,
         "spot_pct": facts["bubble_free_pct"],
@@ -150,8 +216,73 @@ def assess(obs: Observation, portfolio: Portfolio, settings: Settings) -> dict:
         "held": held,
         "wait_for": wait_for,
         "session_blocked": session_blocked,
-        "move_from": best_from if clears else (blocked_from if session_blocked else None),
-        "move_to": best_to if clears else (blocked_to if session_blocked else None),
+        "move_from": best_from if clears or depth_blocked else (blocked_from if session_blocked else None),
+        "move_to": best_to if clears or depth_blocked else (blocked_to if session_blocked else None),
         "gain_pct": None if shown_gain is None else shown_gain * 100.0,
+        "hurdle_bps": hurdle * 10000.0,
+        "hold_margin_bps": hold_margin * 10000.0,
         "clears": clears,
+        "fx_blocked": fx_blocked,
+        "depth_blocked": depth_blocked,
+        "raw_clears": best_gain is not None and best_gain > hurdle and not fx_blocked and not depth_blocked,
+        "raw_from": best_from,
+        "raw_to": best_to,
     }
+
+
+def _window(obs: Observation, history: list[Observation] | None, bars: int) -> list[Observation]:
+    rows = list(history or [])
+    if not rows or rows[-1].ts != obs.ts or rows[-1].gold_18k != obs.gold_18k:
+        rows.append(obs)
+    if bars <= 1:
+        return rows[-1:]
+    return rows[-bars:]
+
+
+def _confirmed(obs: Observation, portfolio: Portfolio, settings: Settings, history: list[Observation] | None, plan: dict) -> bool:
+    bars = int(settings.strategy.get("confirm_bars") or 1)
+    if bars <= 1:
+        return True
+    window = _window(obs, history, bars)
+    if len(window) < bars:
+        return False
+    held = plan["held"]
+    if held:
+        if not plan["raw_clears"] or not plan["raw_to"]:
+            return False
+        target = plan["raw_to"]
+        source = plan["raw_from"]
+        for item in window:
+            prior = _raw_assess(item, portfolio, settings, None)
+            if not prior["raw_clears"] or prior["raw_to"] != target or prior["raw_from"] != source:
+                return False
+        return True
+    if plan.get("wait_for") or plan["cheap"] is None:
+        return True
+    target = plan["cheap"]
+    for item in window:
+        prior = _raw_assess(item, portfolio, settings, None)
+        if prior.get("wait_for") or prior["cheap"] != target:
+            return False
+    return True
+
+
+def assess(
+    obs: Observation,
+    portfolio: Portfolio,
+    settings: Settings,
+    feat: Features | None = None,
+    history: list[Observation] | None = None,
+) -> dict:
+    """Executable gold-weight plan, plus the international gap even when Tehran is shut."""
+    plan = _raw_assess(obs, portfolio, settings, feat)
+    confirmed = _confirmed(obs, portfolio, settings, history, plan)
+    plan["confirmed"] = confirmed
+    if not confirmed:
+        plan["clears"] = False
+        if plan["held"]:
+            plan["move_from"] = None
+            plan["move_to"] = None
+    for key in ("raw_clears", "raw_from", "raw_to"):
+        plan.pop(key, None)
+    return plan

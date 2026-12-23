@@ -52,7 +52,7 @@ def run_backtest(bars: list[Bar], settings: Settings, *, reset_index: int | None
                 portfolio.cooldown_until = i + cooldown
                 fills.extend(done)
             pending = None
-        signal = decide(frame[i], obs, portfolio, settings, i)
+        signal = decide(frame[i], obs, portfolio, settings, i, observations[: i + 1])
         signals.append(signal)
         if signal.action in {"BUY", "SELL"} and signal.legs:
             pending = signal

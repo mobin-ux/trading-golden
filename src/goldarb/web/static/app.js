@@ -165,6 +165,12 @@ function reason(text) {
     [/^the other market does not add gold weight after costs$/, () => "بازار دیگر، بعد از کارمزد و اختلاف خریدوفروش، وزن طلا را زیاد نمی‌کند."],
     [/^deploy into (.+), the cheaper pure gram; cash does not add gold weight$/, (_, name) => `ورود به ${venue(name)}؛ این بازار گرم خالص ارزان‌تری می‌دهد و نگه داشتن تومان وزن طلا را زیاد نمی‌کند.`],
     [/^change when a round trip adds more than ([-0-9.]+) bp of gold weight after costs$/, (_, margin) => `اگر رفت‌وبرگشت بعد از هزینه بیش از ${num(margin)} در ده‌هزار به وزن طلا اضافه کند، سرمایه جابه‌جا می‌شود.`],
+    [/^switch needs more than ([-0-9.]+) bp of gold weight after costs$/, (_, margin) => `جابه‌جایی تازه وقتی انجام می‌شود که بعد از هزینه بیش از ${num(margin)} در ده‌هزار به وزن طلا اضافه شود.`],
+    [/^switch edge ([-0-9.]+) percent stays inside the entry band of ([-0-9.]+) bp$/, (_, gain, band) => `صرف ${num(gain)} درصد از حد ورود ${num(band)} در ده‌هزار کمتر است؛ طلای فعلی می‌ماند.`],
+    [/^token gap disagrees with spot gold while USDT is away from the free dollar$/, () => "فاصله توکن با انس نقدی یکی نیست و اختلاف تتر با دلار آزاد می‌تواند آن را ساخته باشد. جابه‌جایی انجام نمی‌شود."],
+    [/^the visible book cannot fill the switch$/, () => "دفتر سفارشِ دیده‌شده برای پر کردن این جابه‌جایی حجم ندارد."],
+    [/^the cheaper gram is not confirmed on consecutive ticks$/, () => "گرم ارزان‌تر هنوز در دو نوبت پشت‌سرهم تأیید نشده است."],
+    [/^cash waits until the cheaper gram is confirmed on consecutive ticks$/, () => "نقد می‌ماند تا گرم ارزان‌تر در دو نوبت پشت‌سرهم تأیید شود."],
     [/^spot gold is unavailable, so the futures print is shown and is not traded$/, () => "انس نقدی در دسترس نیست. قیمت آتی فقط نمایش داده می‌شود و با آن معامله نمی‌کنیم."],
     [/^BRSAPI_KEY is not set$/, () => "کلید منبع بازار تنظیم نشده است."],
     [/^NAVASAN_KEY is not set$/, () => "کلید نوسان تنظیم نشده است."],
@@ -412,7 +418,7 @@ function renderJournal() {
   host.innerHTML = signals.length
     ? `<h2>دفتر تصمیم‌ها</h2><div class="table-scroll"><table>
         <tr><th>زمان</th><th>تصمیم</th><th>صرف</th><th>دلیل</th></tr>
-        ${signals.map((row) => `<tr><td class="when">${esc(when(row.ts))}</td><td class="${esc((row.action || "").toLowerCase())}">${esc(ACTIONS[row.action] || row.action)}</td><td dir="ltr">${fmt(row.expected_edge_bps, 1)}</td><td>${(row.reasons || []).slice(0, 2).map(reasonHtml).join(" ")}</td></tr>`).join("")}
+        ${signals.map((row) => `<tr><td class="when">${esc(when(row.ts))}</td><td class="${esc((row.action || "").toLowerCase())}">${esc(ACTIONS[row.action] || row.action)}</td><td dir="ltr">${fmt(row.expected_edge_bps, 1)}</td><td>${(row.reasons || []).map(reasonHtml).join(" ")}</td></tr>`).join("")}
       </table></div>`
     : '<p class="empty">هنوز تصمیمی ثبت نشده است.</p>';
 }
@@ -542,9 +548,13 @@ function renderDesk(book) {
       ? `طلا را از ${venue(arb.move_from)} به ${venue(arb.move_to)} ببرید. این جابه‌جایی بعد از هزینه حدود ${fmt(arb.gain_pct, 2)} درصد به وزن طلا اضافه می‌کند.`
       : arb.session_blocked
         ? `جابه‌جایی از ${venue(arb.move_from)} به ${venue(arb.move_to)} بعد از هزینه به‌صرفه است، اما بازار تهران بسته است.`
-        : arb.wait_for
+        : arb.wait_for && !(arb.held || []).includes(arb.wait_for)
           ? `${venue(arb.wait_for)} ارزان‌تر است. تا باز شدن آن بازار، خرید بازار گران‌تر انجام نمی‌شود.`
-          : steps.length
+          : arb.fx_blocked
+            ? "فاصله توکن با انس نقدی یکی نیست. تا وقتی اختلاف تتر این فاصله را توضیح می‌دهد، جابه‌جایی انجام نمی‌شود."
+            : arb.confirmed === false
+              ? "گرم ارزان‌تر هنوز در دو نوبت پشت‌سرهم تأیید نشده است."
+              : steps.length
         ? "برای نزدیک شدن به هدف، این جابه‌جایی‌ها پیشنهاد می‌شود. اختلاف قیمت سود قطعی نیست."
         : "بعد از هزینه، جابه‌جایی وزن طلا را زیاد نمی‌کند.";
   const stepRows = steps.length
@@ -560,7 +570,9 @@ function renderDesk(book) {
         </tr>`).join("")}
       </table></div>`
     : "";
-  document.getElementById("decision").innerHTML = `<h2>تصمیم این نوبت: ${esc(ACTIONS[decision.action] || "—")}</h2><p>${esc(headline)}</p>${stepRows}`;
+  const why = ((lastBody && lastBody.kpis && lastBody.kpis.reasons) || []).map(reasonHtml);
+  const whyHtml = why.length ? `<ul>${why.map((row) => `<li>${row}</li>`).join("")}</ul>` : "";
+  document.getElementById("decision").innerHTML = `<h2>تصمیم این نوبت: ${esc(ACTIONS[decision.action] || "—")}</h2><p>${esc(headline)}</p>${whyHtml}${stepRows}`;
 }
 
 function renderArb(arb) {
@@ -574,9 +586,13 @@ function renderArb(arb) {
     ? `از ${venue(arb.move_from)} به ${venue(arb.move_to)}؛ هر ۱۰۰ گرم خالص حدود ${fmt(arb.gain_pct, 2)} گرم بیشتر`
     : arb.session_blocked
       ? "جابه‌جایی به‌صرفه است، اما بازار تهران بسته است"
-      : arb.wait_for
+      : arb.wait_for && !(arb.held || []).includes(arb.wait_for)
         ? `${venue(arb.wait_for)} ارزان‌تر است و تا باز شدن آن بازار صبر می‌شود`
-        : "بعد از کارمزد و اختلاف خریدوفروش، جابه‌جایی وزن طلا را زیاد نمی‌کند";
+        : arb.fx_blocked
+          ? "فاصله توکن با انس نقدی یکی نیست"
+          : arb.confirmed === false
+            ? "گرم ارزان‌تر هنوز تأیید نشده است"
+            : "بعد از کارمزد و اختلاف خریدوفروش، جابه‌جایی وزن طلا را زیاد نمی‌کند";
   const bubble = (value, rich, cheap) => {
     if (value == null || !Number.isFinite(Number(value))) return ["", ""];
     if (value > 0) return [rich, "sell"];
@@ -586,11 +602,14 @@ function renderArb(arb) {
   const cross = bubble(arb.cross_pct, "تهران گران‌تر است", "تهران ارزان‌تر است");
   const spot = bubble(arb.spot_pct, "۱۸ عیار از انس نقدی گران‌تر است", "۱۸ عیار از انس نقدی ارزان‌تر است");
   const token = bubble(arb.token_pct, "پکس‌گلد از انس گران‌تر است", "پکس‌گلد از انس ارزان‌تر است");
+  const hurdle = arb.hurdle_bps == null ? "—" : fmt(arb.hurdle_bps, 0);
+  const hold = arb.hold_margin_bps == null ? "" : `حد نگه داشتن ${fmt(arb.hold_margin_bps, 0)} در ده‌هزار`;
   host.innerHTML = [
     tile("حباب تهران نسبت به توکن", arb.cross_pct == null ? "—" : fmt(arb.cross_pct, 2) + "٪", cross[0], cross[1]),
     tile("حباب تهران نسبت به انس", arb.spot_pct == null ? "—" : fmt(arb.spot_pct, 2) + "٪", spot[0], spot[1]),
     tile("حباب توکن نسبت به انس", arb.token_pct == null ? "—" : fmt(arb.token_pct, 2) + "٪", token[0], token[1]),
-    tile("جابه‌جایی سرمایه", arb.clears ? "انجام شود" : arb.session_blocked || arb.wait_for ? "صبر" : "نگه دارید", move, arb.clears ? "buy" : ""),
+    tile("جابه‌جایی سرمایه", arb.clears ? "انجام شود" : arb.session_blocked || (arb.wait_for && !(arb.held || []).includes(arb.wait_for)) ? "صبر" : "نگه دارید", move, arb.clears ? "buy" : ""),
+    tile("حد ورود جابه‌جایی", hurdle, hold, ""),
   ].join("");
 }
 
@@ -684,7 +703,7 @@ function render(body) {
   const signals = body.signals || [];
   document.getElementById("signals").innerHTML = signals.length
     ? `<table><tr><th>زمان</th><th>تصمیم</th><th>صرف</th><th>دلیل</th></tr>${signals
-        .map((row) => `<tr><td class="when">${esc(when(row.ts))}</td><td class="${esc((row.action || "").toLowerCase())}">${esc(ACTIONS[row.action] || row.action)}</td><td dir="ltr">${fmt(row.expected_edge_bps, 1)}</td><td>${(row.reasons || []).slice(0, 2).map(reasonHtml).join(" ")}</td></tr>`)
+        .map((row) => `<tr><td class="when">${esc(when(row.ts))}</td><td class="${esc((row.action || "").toLowerCase())}">${esc(ACTIONS[row.action] || row.action)}</td><td dir="ltr">${fmt(row.expected_edge_bps, 1)}</td><td>${(row.reasons || []).map(reasonHtml).join(" ")}</td></tr>`)
         .join("")}</table>`
     : '<p class="empty">هنوز سیگنالی ثبت نشده است.</p>';
   const trades = body.trades || [];

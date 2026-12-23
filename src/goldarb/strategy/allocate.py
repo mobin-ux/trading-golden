@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from goldarb.config import Settings
 from goldarb.models import Features, Observation, Portfolio, Signal
+from goldarb.strategy.arbitrage import entry_hurdle
 
 BUCKETS = ("gold_18k", "intl", "usdt", "irt", "reserve")
 
@@ -151,7 +152,7 @@ def _rows(
         or cleaned["intl"] > intl_now + 1
         or cleaned["usdt"] > 1
     )
-    margin = float(settings.strategy["margin_bps"])
+    margin = entry_hurdle(obs, settings, feat) * 10000
     risk = _risk(feat, settings)
     trigger = f"change when a round trip adds more than {margin:.0f} bp of gold weight after costs"
     edge = signal.expected_edge_bps if signal.action in {"BUY", "SELL"} else None

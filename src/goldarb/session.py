@@ -23,7 +23,15 @@ log = logging.getLogger("goldarb.session")
 STARTER_CASH = 1_000_000
 
 
-def payload_from(obs: Observation, feat, portfolio: Portfolio, signal: Signal, origin: str, settings: Settings | None = None) -> dict:
+def payload_from(
+    obs: Observation,
+    feat,
+    portfolio: Portfolio,
+    signal: Signal,
+    origin: str,
+    settings: Settings | None = None,
+    history: list[Observation] | None = None,
+) -> dict:
     upper = None if feat.theta is None or feat.sigma is None else feat.theta + feat.sigma
     lower = None if feat.theta is None or feat.sigma is None else feat.theta - feat.sigma
     price = feat.dom_pure or feat.paxg_pure
@@ -72,13 +80,14 @@ def payload_from(obs: Observation, feat, portfolio: Portfolio, signal: Signal, o
         "xau_quote_ts": None if obs.xau_quote_ts is None else obs.xau_quote_ts.isoformat(),
         "xau_freshness": _freshness(obs, settings),
         "ewma_vol": feat.ewma_vol,
+        "momentum_x": feat.momentum_x,
         "variance_ratio": feat.variance_ratio,
         "lead_lag_beta": feat.lead_lag_beta,
         "corr": feat.corr,
     }
     if settings is not None:
         body["allocation"] = allocate(obs, feat, portfolio, signal, settings)
-        body["arb"] = assess(obs, portfolio, settings)
+        body["arb"] = assess(obs, portfolio, settings, feat, history)
     return body
 
 
@@ -205,8 +214,8 @@ class Session:
         self._lock_initial(obs)
         self._remember(obs)
         feat = features_at(self.history, self.settings.strategy)
-        signal = decide(feat, obs, self.portfolio, self.settings, self.index)
-        self.repo.save_tick(asof, "live", payload_from(obs, feat, self.portfolio, signal, "live", self.settings))
+        signal = decide(feat, obs, self.portfolio, self.settings, self.index, self.history)
+        self.repo.save_tick(asof, "live", payload_from(obs, feat, self.portfolio, signal, "live", self.settings, self.history))
         self._mark(obs, signal)
         self.repo.save_signal(signal)
         self.repo.maybe_backup()
@@ -231,10 +240,10 @@ class Session:
                 self.repo.save_trade(fill)
         self._remember(obs)
         feat = features_at(self.history, self.settings.strategy)
-        signal = decide(feat, obs, self.portfolio, self.settings, self.index)
+        signal = decide(feat, obs, self.portfolio, self.settings, self.index, self.history)
         if signal.action in {"BUY", "SELL"} and signal.legs:
             self.pending = signal
-        self.repo.save_tick(asof, "live", payload_from(obs, feat, self.portfolio, signal, "live", self.settings))
+        self.repo.save_tick(asof, "live", payload_from(obs, feat, self.portfolio, signal, "live", self.settings, self.history))
         self._mark(obs, signal)
         self.repo.save_signal(signal)
         self.repo.maybe_backup()
@@ -267,7 +276,7 @@ def persist_backtest(repo: Repository, result, settings: Settings) -> None:
         feat = result.features[i]
         signal = result.signals[i]
         book = Portfolio(cash_toman=result.cash_path[i])
-        body = payload_from(obs, feat, book, signal, origin, settings)
+        body = payload_from(obs, feat, book, signal, origin, settings, [bar_observation(item, settings) for item in result.bars[: i + 1]])
         body["pure_grams"] = result.pure_grams[i]
         body["cash"] = result.cash_path[i]
         if i < len(result.positions):

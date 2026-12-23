@@ -73,17 +73,19 @@ def test_future_data_does_not_change_past_decisions(settings):
 def test_fill_uses_the_next_bar(settings):
     fast = _fast(settings)
     first = _bar(datetime(2026, 1, 3, 12, tzinfo=TEHRAN), gold=26_000_000, paxg=1_200_000_000)
-    second = _bar(datetime(2026, 1, 4, 12, tzinfo=TEHRAN), gold=20_000_000, paxg=900_000_000)
-    result = run_backtest([first, second], fast)
-    assert result.signals[0].action == "BUY"
-    assert "not a risk-free gap" in " ".join(result.signals[0].reasons)
+    confirm = _bar(datetime(2026, 1, 4, 12, tzinfo=TEHRAN), gold=26_000_000, paxg=1_200_000_000)
+    arrival_bar = _bar(datetime(2026, 1, 5, 12, tzinfo=TEHRAN), gold=20_000_000, paxg=900_000_000)
+    result = run_backtest([first, confirm, arrival_bar], fast)
+    assert result.signals[0].action == "WAIT"
+    assert result.signals[1].action == "BUY"
+    assert "not a risk-free gap" in " ".join(result.signals[1].reasons)
     assert result.fills
     fill = result.fills[0]
-    assert fill.ts == second.ts
-    arrival = bar_observation(second, fast)
+    assert fill.ts == arrival_bar.ts
+    arrival = bar_observation(arrival_bar, fast)
     expected = {"gold_18k": arrival.gold_18k_ask, "paxg": arrival.paxg_ask, "xaut": arrival.xaut_ask}[fill.instrument]
     assert fill.price == expected
-    signal_bar = bar_observation(first, fast)
+    signal_bar = bar_observation(confirm, fast)
     signal_ask = {"gold_18k": signal_bar.gold_18k_ask, "paxg": signal_bar.paxg_ask, "xaut": signal_bar.xaut_ask}[fill.instrument]
     assert fill.price != signal_ask
 

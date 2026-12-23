@@ -84,12 +84,30 @@ def _score_z(latest: dict, arb: dict | None) -> float | None:
     return max(values, key=abs)
 
 
-def _arb(latest: dict | None) -> dict | None:
+def _feat(latest: dict):
+    from goldarb.models import Features
+
+    return Features(
+        ready=latest.get("z") is not None or latest.get("z_level") is not None,
+        x=latest.get("x"),
+        z=latest.get("z"),
+        z_level=latest.get("z_level"),
+        theta_level=latest.get("theta_level"),
+        ewma_vol=latest.get("ewma_vol"),
+        momentum_x=latest.get("momentum_x"),
+        variance_ratio=latest.get("variance_ratio"),
+        usdt_gap_pct=latest.get("usdt_gap_pct"),
+        bubble_free_pct=latest.get("bubble_free_pct"),
+        paxg_premium_pct=latest.get("paxg_premium_pct"),
+    )
+
+
+def _arb(latest: dict | None, ticks: list | None = None) -> dict | None:
     """The plan stored with the tick, or the same math on an older tick that has only mids."""
     if not latest:
         return None
     stored = latest.get("arb")
-    if isinstance(stored, dict):
+    if isinstance(stored, dict) and stored.get("hurdle_bps") is not None and "confirmed" in stored:
         return stored
     try:
         from goldarb.config import load_settings
@@ -104,9 +122,10 @@ def _arb(latest: dict | None) -> dict | None:
             paxg_oz=float(latest.get("paxg_oz") or 0),
             xaut_oz=float(latest.get("xaut_oz") or 0),
         )
-        return assess(obs, book, load_settings())
+        history = [observation_from_payload(row) for row in (ticks or []) if row.get("ts")]
+        return assess(obs, book, load_settings(), _feat(latest), history)
     except Exception:
-        return None
+        return stored if isinstance(stored, dict) else None
 
 
 def _book(ticks: list, fills: list, mandate: dict | None, marks: list, latest: dict | None) -> dict:
@@ -182,11 +201,11 @@ def create_app(repo: Repository, rate_per_minute: int = 120, refresh=None) -> Fa
         origin = latest.get("origin") if latest else None
         score = None
         if latest:
-            score = opportunity_score(_score_z(latest, _arb(latest)), latest.get("edge_bps"), latest.get("quality"))
+            score = opportunity_score(_score_z(latest, _arb(latest, ticks)), latest.get("edge_bps"), latest.get("quality"))
         return {
             "origin": origin,
             "score": score,
-            "arb": _arb(latest),
+            "arb": _arb(latest, ticks),
             "kpis": latest,
             "series": {
                 "ts": [row.get("ts") for row in ticks],

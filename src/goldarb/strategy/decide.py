@@ -159,13 +159,13 @@ def _switch(feat, obs, portfolio, settings, plan, reasons) -> Signal | None:
     gain_pct = float(plan["gain_pct"] or 0.0)
     # A gap that clears costs adds grams on the whole slice. Leaving metal in the rich venue gives that gain up.
     fraction = 1.0
-    margin = float(settings.strategy["margin_bps"]) / 10000
+    hurdle = float(plan.get("hurdle_bps") or settings.strategy["margin_bps"]) / 10000
     legs: list[Leg] = []
     for name in held:
         if name == target or not venue_open(obs, name) or not quality_ok(obs, name):
             continue
         gain = gram_gain(obs, name, target, settings)
-        if gain is not None and gain > margin:
+        if gain is not None and gain > hurdle:
             legs.append(Leg("sell", name, fraction))
     if not legs:
         return None
@@ -182,6 +182,7 @@ def decide(
     portfolio: Portfolio,
     settings: Settings,
     index: int,
+    history: list[Observation] | None = None,
 ) -> Signal:
     reasons: list[str] = list(feat.notes)
     if any(obs.quality.get(name) == "bad" for name in ("gold_18k",) if obs.gold_18k is None):
@@ -210,8 +211,16 @@ def decide(
             return _signal("HOLD", (), feat, obs, settings, 0.0, reasons, obs.ts)
         return _signal("WAIT", (), feat, obs, settings, 0.0, reasons, obs.ts)
 
-    plan = assess(obs, portfolio, settings)
+    plan = assess(obs, portfolio, settings, feat, history)
     _analysis(feat, plan, reasons)
+    if plan.get("hurdle_bps") is not None:
+        reasons.append(f"switch needs more than {plan['hurdle_bps']:.0f} bp of gold weight after costs")
+    if plan.get("fx_blocked"):
+        reasons.append("token gap disagrees with spot gold while USDT is away from the free dollar")
+    if plan.get("depth_blocked"):
+        reasons.append("the visible book cannot fill the switch")
+    if plan.get("confirmed") is False:
+        reasons.append("the cheaper gram is not confirmed on consecutive ticks")
     if index < portfolio.cooldown_until:
         reasons.append("cooldown after the last fill")
         return _signal("HOLD", (), feat, obs, settings, 0.0, reasons, obs.ts)
@@ -233,7 +242,15 @@ def decide(
                 f"Tehran gold is cheaper, but that session is closed; keep {', '.join(held)} until the switch can fill"
             )
         else:
-            reasons.append("the other market does not add gold weight after costs")
+            gain = plan.get("gain_pct")
+            hurdle = plan.get("hurdle_bps")
+            hold = plan.get("hold_margin_bps")
+            if gain is not None and hurdle is not None and hold is not None and hold < gain * 100 <= hurdle:
+                reasons.append(
+                    f"switch edge {gain:.2f} percent stays inside the entry band of {hurdle:.0f} bp"
+                )
+            else:
+                reasons.append("the other market does not add gold weight after costs")
         edge = float(plan["gain_pct"] or 0.0)
         return _signal("HOLD", (), feat, obs, settings, edge, reasons, obs.ts)
 
@@ -241,6 +258,10 @@ def decide(
         reasons.append(
             f"{plan['wait_for']} is the cheaper pure gram, but that session is closed; cash waits instead of buying the richer open venue"
         )
+        return _signal("WAIT", (), feat, obs, settings, 0.0, reasons, obs.ts)
+
+    if plan.get("confirmed") is False and plan["cheap"] is not None:
+        reasons.append("cash waits until the cheaper gram is confirmed on consecutive ticks")
         return _signal("WAIT", (), feat, obs, settings, 0.0, reasons, obs.ts)
 
     if plan["cheap"] is None:

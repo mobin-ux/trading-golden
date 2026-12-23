@@ -201,6 +201,7 @@ def test_dashboard_reads_a_seeded_book(settings, tmp_path):
     assert body["books"]["ready"] is True
     assert isinstance(body["arb"], dict)
     assert "cross_pct" in body["arb"]
+    assert body["arb"]["hurdle_bps"] >= body["arb"]["hold_margin_bps"]
     assert body["books"]["mandate"]["cash_toman"] == 100_000_000
     assert body["books"]["mandate"]["initial_pure_grams"] > 0
     assert [row["key"] for row in body["books"]["periods"]] == ["day", "week", "month", "year"]

@@ -22,12 +22,16 @@ def _open(obs: Observation, instrument: str) -> bool:
     return True
 
 
-def _usable(obs: Observation, instrument: str) -> bool:
+def _quoted(obs: Observation, instrument: str) -> bool:
     key = {"gold_18k": "gold_18k", "paxg": "paxg_toman", "xaut": "xaut_toman"}[instrument]
     if obs.quality.get(key, "bad") == "bad":
         return False
     mid = {"gold_18k": obs.gold_18k, "paxg": obs.paxg_toman, "xaut": obs.xaut_toman}[instrument]
-    return mid is not None and mid > 0 and _open(obs, instrument)
+    return mid is not None and mid > 0
+
+
+def _usable(obs: Observation, instrument: str) -> bool:
+    return _quoted(obs, instrument) and _open(obs, instrument)
 
 
 def _price(obs: Observation, instrument: str, side: str, settings: Settings) -> float | None:
@@ -87,23 +91,12 @@ def _held(portfolio: Portfolio) -> list[str]:
     return found
 
 
-def assess(obs: Observation, portfolio: Portfolio, settings: Settings) -> dict:
-    facts = level_facts(obs)
-    dom = domestic_pure(obs)
-    intl, _proxy = intl_pure(obs)
-    cross = (dom / intl - 1.0) * 100.0 if dom and intl and intl > 0 else None
-    open_venues = [name for name in VENUES if _usable(obs, name)]
-    costs = {name: buy_cost(obs, name, settings) for name in open_venues}
-    costs = {name: cost for name, cost in costs.items() if cost is not None and cost > 0}
-    cheap = min(costs, key=costs.get) if costs else None
-    rich = max(costs, key=costs.get) if costs else None
-    held = [name for name in _held(portfolio) if _usable(obs, name)]
-    margin = float(settings.strategy["margin_bps"]) / 10000
+def _best_move(obs: Observation, sources: list[str], targets: dict[str, float], settings: Settings):
     best_gain = None
     best_from = None
     best_to = None
-    for source in held:
-        for target in costs:
+    for source in sources:
+        for target in targets:
             if target == source:
                 continue
             gain = gram_gain(obs, source, target, settings)
@@ -111,16 +104,54 @@ def assess(obs: Observation, portfolio: Portfolio, settings: Settings) -> dict:
                 continue
             if best_gain is None or gain > best_gain:
                 best_gain, best_from, best_to = gain, source, target
+    return best_gain, best_from, best_to
+
+
+def assess(obs: Observation, portfolio: Portfolio, settings: Settings) -> dict:
+    """Executable gold-weight plan, plus the international gap even when Tehran is shut."""
+    facts = level_facts(obs)
+    dom = domestic_pure(obs)
+    intl, _proxy = intl_pure(obs)
+    cross = (dom / intl - 1.0) * 100.0 if dom and intl and intl > 0 else None
+    quoted = [name for name in VENUES if _quoted(obs, name)]
+    open_venues = [name for name in quoted if _open(obs, name)]
+    quoted_costs = {name: buy_cost(obs, name, settings) for name in quoted}
+    quoted_costs = {name: cost for name, cost in quoted_costs.items() if cost is not None and cost > 0}
+    costs = {name: cost for name, cost in quoted_costs.items() if name in open_venues}
+    cheap = min(costs, key=costs.get) if costs else None
+    rich = max(costs, key=costs.get) if costs else None
+    cheap_quoted = min(quoted_costs, key=quoted_costs.get) if quoted_costs else None
+    held = _held(portfolio)
+    tradable_held = [name for name in held if name in costs]
+    margin = float(settings.strategy["margin_bps"]) / 10000
+    best_gain, best_from, best_to = _best_move(obs, tradable_held, costs, settings)
     clears = best_gain is not None and best_gain > margin
+    blocked_gain, blocked_from, blocked_to = _best_move(
+        obs,
+        [name for name in held if name not in tradable_held],
+        costs,
+        settings,
+    )
+    session_blocked = (not clears) and blocked_gain is not None and blocked_gain > margin
+    wait_for = None
+    if cheap_quoted and cheap and cheap_quoted not in costs and cheap_quoted in quoted_costs:
+        closed_cost = quoted_costs[cheap_quoted]
+        open_cost = costs[cheap]
+        if closed_cost > 0 and open_cost / closed_cost - 1.0 > margin:
+            wait_for = cheap_quoted
+    shown_gain = best_gain if best_gain is not None else blocked_gain
     return {
         "cross_pct": cross,
         "spot_pct": facts["bubble_free_pct"],
         "token_pct": facts["paxg_premium_pct"],
         "cheap": cheap,
+        "cheap_quoted": cheap_quoted,
         "rich": rich,
         "held": held,
-        "move_from": best_from if clears else None,
-        "move_to": best_to if clears else None,
-        "gain_pct": None if best_gain is None else best_gain * 100.0,
+        "wait_for": wait_for,
+        "session_blocked": session_blocked,
+        "move_from": best_from if clears else (blocked_from if session_blocked else None),
+        "move_to": best_to if clears else (blocked_to if session_blocked else None),
+        "gain_pct": None if shown_gain is None else shown_gain * 100.0,
         "clears": clears,
     }

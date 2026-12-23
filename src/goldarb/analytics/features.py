@@ -252,6 +252,7 @@ def feature_frame(history: Sequence[Observation], strategy: dict) -> list[Featur
         return []
     window = int(strategy["ou_window"])
     min_history = int(strategy["min_history"])
+    level_window = int(strategy.get("level_window") or max(window, min_history))
     spreads: list[float | None] = []
     doms: list[float | None] = []
     intls: list[float | None] = []
@@ -276,12 +277,14 @@ def feature_frame(history: Sequence[Observation], strategy: dict) -> list[Featur
     beta = lead_lag_beta(dom_ret, intl_ret, int(strategy["leadlag_window"]))
     vr = variance_ratio(dom_ret, int(strategy["vr_q"]), int(strategy["corr_window"]))
     fitted = ou_fit(spreads, window)
+    fitted_level = ou_fit(spreads, level_window) if level_window != window else fitted
     rows: list[Features] = []
     known = 0
     for i, obs in enumerate(history):
         if spreads[i] is not None:
             known += 1
         last = fitted[i] if fitted else None
+        level = fitted_level[i] if fitted_level else None
         facts = level_facts(obs)
         ready = known >= min_history and spreads[i] is not None
         notes: list[str] = []
@@ -298,6 +301,8 @@ def feature_frame(history: Sequence[Observation], strategy: dict) -> list[Featur
                 phi=None if not last else last.get("phi"),
                 half_life=None if not last else last.get("half_life"),
                 z=None if not last else last.get("z"),
+                z_level=None if not level else level.get("z"),
+                theta_level=None if not level else level.get("theta"),
                 sigma=None if not last else last.get("sigma"),
                 ewma_vol=vols[i] if vols else None,
                 momentum_x=moms[i] if moms else None,

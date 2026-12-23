@@ -44,6 +44,8 @@ def payload_from(obs: Observation, feat, portfolio: Portfolio, signal: Signal, o
         "x_upper": upper,
         "x_lower": lower,
         "z": feat.z,
+        "z_level": feat.z_level,
+        "theta_level": feat.theta_level,
         "half_life": feat.half_life,
         "bubble_free_pct": feat.bubble_free_pct,
         "bubble_usdt_pct": feat.bubble_usdt_pct,
@@ -109,8 +111,12 @@ class Session:
         self._restore_pending()
 
     def _cap(self) -> int:
-        window = max(int(self.settings.strategy["ou_window"]), int(self.settings.strategy["min_history"]))
-        return max(120, min(400, window * 4))
+        window = max(
+            int(self.settings.strategy["ou_window"]),
+            int(self.settings.strategy["min_history"]),
+            int(self.settings.strategy.get("level_window") or 0),
+        )
+        return max(180, min(480, window * 3))
 
     def _remember(self, obs: Observation) -> None:
         self.history.append(obs)

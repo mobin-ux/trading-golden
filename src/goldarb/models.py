@@ -145,6 +145,8 @@ class Features:
     phi: float | None = None
     half_life: float | None = None
     z: float | None = None
+    z_level: float | None = None
+    theta_level: float | None = None
     sigma: float | None = None
     ewma_vol: float | None = None
     momentum_x: float | None = None

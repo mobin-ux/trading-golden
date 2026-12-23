@@ -1,5 +1,5 @@
 app:
-  refresh_seconds: 60
+  refresh_seconds: 30
   db_path: data/goldarb.sqlite
   host: 127.0.0.1
   port: 8000
@@ -20,6 +20,8 @@ market_hours:
 
 strategy:
   ou_window: 40
+  # Slow window for the level gap. A 40-bar fit treats a session-long bubble as the new mean.
+  level_window: 180
   min_history: 30
   entry_z: 1.25
   margin_bps: 15

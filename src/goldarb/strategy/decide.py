@@ -95,13 +95,17 @@ def stake_fraction(gain: float, settings: Settings) -> float:
 def _confidence(feat: Features, obs: Observation, settings: Settings) -> float:
     entry = float(settings.strategy["entry_z"])
     score = 0.5
-    if feat.z is not None:
-        score += 0.25 * min(1.0, abs(feat.z) / entry)
+    z = feat.z_level if feat.z_level is not None else feat.z
+    if z is not None:
+        score += 0.25 * min(1.0, abs(z) / entry)
+    bubble = feat.bubble_free_pct
+    if bubble is not None and feat.x is not None and bubble * feat.x > 0:
+        score += 0.1
     if any(value == "degraded" for value in obs.quality.values()):
         score *= 0.75
     if feat.x_proxy or obs.basis == "futures":
         score *= 0.65
-    if feat.half_life is None:
+    if feat.half_life is None and feat.z_level is None:
         score *= 0.55
     trend = float(settings.strategy["vr_trend"])
     if feat.variance_ratio is not None and feat.variance_ratio > trend:
@@ -124,6 +128,54 @@ def _signal(action: str, legs: tuple[Leg, ...], feat: Features, obs: Observation
     )
 
 
+def _analysis(feat: Features, plan: dict, reasons: list[str]) -> None:
+    if plan["cross_pct"] is not None:
+        side = "rich" if plan["cross_pct"] > 0 else "cheap"
+        reasons.append(f"Tehran gold is {abs(plan['cross_pct']):.2f} percent {side} versus token gold")
+    if plan["spot_pct"] is not None:
+        side = "rich" if plan["spot_pct"] > 0 else "cheap"
+        reasons.append(f"Tehran gold is {abs(plan['spot_pct']):.2f} percent {side} versus spot gold")
+    if plan["token_pct"] is not None:
+        side = "rich" if plan["token_pct"] > 0 else "cheap"
+        reasons.append(f"token gold is {abs(plan['token_pct']):.2f} percent {side} versus spot gold")
+    if feat.z_level is not None:
+        reasons.append(f"level z={feat.z_level:.2f}")
+    if feat.z is not None:
+        reasons.append(f"cross-spread z={feat.z:.2f}")
+    if (
+        plan["spot_pct"] is not None
+        and plan["cross_pct"] is not None
+        and plan["spot_pct"] > 0
+        and plan["cross_pct"] < 0
+    ):
+        reasons.append("Tehran is rich versus spot, but the token is richer still")
+
+
+def _switch(feat, obs, portfolio, settings, plan, reasons) -> Signal | None:
+    if not plan["clears"] or not plan["move_to"]:
+        return None
+    held = holdings(portfolio)
+    target = str(plan["move_to"])
+    gain_pct = float(plan["gain_pct"] or 0.0)
+    # A gap that clears costs adds grams on the whole slice. Leaving metal in the rich venue gives that gain up.
+    fraction = 1.0
+    margin = float(settings.strategy["margin_bps"]) / 10000
+    legs: list[Leg] = []
+    for name in held:
+        if name == target or not venue_open(obs, name) or not quality_ok(obs, name):
+            continue
+        gain = gram_gain(obs, name, target, settings)
+        if gain is not None and gain > margin:
+            legs.append(Leg("sell", name, fraction))
+    if not legs:
+        return None
+    legs.append(Leg("buy", target, fraction))
+    reasons.append(
+        f"move {plan['move_from']} into {target}: the round trip adds {gain_pct:.2f} percent of gold weight after costs"
+    )
+    return _signal("SELL", tuple(legs), feat, obs, settings, gain_pct * 100, reasons, obs.ts)
+
+
 def decide(
     feat: Features,
     obs: Observation,
@@ -132,11 +184,6 @@ def decide(
     index: int,
 ) -> Signal:
     reasons: list[str] = list(feat.notes)
-    if not feat.ready:
-        early = _from_plan(feat, obs, portfolio, settings, reasons, wide_only=False)
-        if early is not None:
-            return early
-        return _signal("WAIT", (), feat, obs, settings, 0.0, reasons or ["warming up"], obs.ts)
     if any(obs.quality.get(name) == "bad" for name in ("gold_18k",) if obs.gold_18k is None):
         reasons.append("domestic 18k quote failed quality checks")
         return _signal("WAIT", (), feat, obs, settings, 0.0, reasons, obs.ts)
@@ -157,10 +204,6 @@ def decide(
             reasons.append("kill switch wants cash, but the domestic session is closed")
         return _signal("WAIT", (), feat, obs, settings, 0.0, reasons, obs.ts)
 
-    if index <= portfolio.cooldown_until:
-        reasons.append("cooldown after the last fill")
-        return _signal("HOLD", (), feat, obs, settings, 0.0, reasons, obs.ts)
-
     if obs.basis == "futures" and feat.x_proxy:
         reasons.append("spot gold is unavailable, so the futures print is shown and is not traded")
         if held:
@@ -168,67 +211,43 @@ def decide(
         return _signal("WAIT", (), feat, obs, settings, 0.0, reasons, obs.ts)
 
     plan = assess(obs, portfolio, settings)
-    if plan["cheap"] is None and not held:
+    _analysis(feat, plan, reasons)
+    if index < portfolio.cooldown_until:
+        reasons.append("cooldown after the last fill")
+        return _signal("HOLD", (), feat, obs, settings, 0.0, reasons, obs.ts)
+
+    switched = _switch(feat, obs, portfolio, settings, plan, reasons)
+    if switched is not None:
+        return switched
+
+    if held:
+        cheap_quoted = plan.get("cheap_quoted")
+        if plan.get("session_blocked"):
+            blocked = [name for name in held if not venue_open(obs, name)]
+            reasons.append(f"switch needs to exit {', '.join(blocked) or ', '.join(held)}, and that session is closed")
+        elif cheap_quoted in held:
+            reasons.append(f"already in {cheap_quoted}, the cheaper pure gram")
+            reasons.append("the other market does not add gold weight after costs")
+        elif plan.get("wait_for") and plan["wait_for"] not in held:
+            reasons.append(
+                f"Tehran gold is cheaper, but that session is closed; keep {', '.join(held)} until the switch can fill"
+            )
+        else:
+            reasons.append("the other market does not add gold weight after costs")
+        edge = float(plan["gain_pct"] or 0.0)
+        return _signal("HOLD", (), feat, obs, settings, edge, reasons, obs.ts)
+
+    if plan.get("wait_for"):
+        reasons.append(
+            f"{plan['wait_for']} is the cheaper pure gram, but that session is closed; cash waits instead of buying the richer open venue"
+        )
+        return _signal("WAIT", (), feat, obs, settings, 0.0, reasons, obs.ts)
+
+    if plan["cheap"] is None:
+        if not feat.ready:
+            return _signal("WAIT", (), feat, obs, settings, 0.0, reasons or ["warming up"], obs.ts)
         reasons.append("no venue passed the session and quality gates")
         return _signal("WAIT", (), feat, obs, settings, 0.0, reasons, obs.ts)
 
-    traded = _from_plan(feat, obs, portfolio, settings, reasons, wide_only=False)
-    if traded is not None:
-        return traded
-
-    if held:
-        blocked = [name for name in held if not venue_open(obs, name) and plan["cheap"] not in held]
-        if blocked:
-            reasons.append(f"switch needs to exit {', '.join(blocked)}, and that session is closed")
-        else:
-            reasons.append("the other market does not add gold weight after costs")
-        return _signal("HOLD", (), feat, obs, settings, float(plan["gain_pct"] or 0.0), reasons, obs.ts)
-
-    reasons.append(f"deploy into {plan['cheap']}, the cheaper pure gram; cash does not add gold weight")
-    return _signal("BUY", (Leg("buy", str(plan["cheap"]), 1.0),), feat, obs, settings, 0.0, reasons, obs.ts)
-
-
-def _best_gain(obs: Observation, settings: Settings, target: str) -> float | None:
-    gains = [gram_gain(obs, source, target, settings) for source in ("gold_18k", "paxg", "xaut") if source != target]
-    usable = [gain for gain in gains if gain is not None]
-    return max(usable) if usable else None
-
-
-def _from_plan(feat, obs, portfolio, settings, reasons, *, wide_only: bool):
-    """Trade the gold-weight gap as soon as a venue quote is usable."""
-    if obs.basis == "futures" and feat.x_proxy:
-        return None
-    plan = assess(obs, portfolio, settings)
-    gain_pct = float(plan["gain_pct"] or 0.0)
-    cheap = plan["cheap"]
-    if gain_pct <= 0 and cheap:
-        cross = _best_gain(obs, settings, str(cheap))
-        gain_pct = 0.0 if cross is None else cross * 100.0
-    held = holdings(portfolio)
-    if plan["cross_pct"] is not None and not wide_only:
-        side = "rich" if plan["cross_pct"] > 0 else "cheap"
-        reasons.append(f"Tehran gold is {abs(plan['cross_pct']):.2f} percent {side} versus token gold")
-    if feat.z is not None and not wide_only:
-        reasons.append(f"cross-spread z={feat.z:.2f}")
-    margin = float(settings.strategy["margin_bps"]) / 10000
-    if plan["clears"] and plan["move_to"]:
-        target = str(plan["move_to"])
-        legs_list: list[Leg] = []
-        for name in held:
-            if name == target or not venue_open(obs, name) or not quality_ok(obs, name):
-                continue
-            gain = gram_gain(obs, name, target, settings)
-            if gain is not None and gain > margin:
-                legs_list.append(Leg("sell", name, 1.0))
-        if legs_list:
-            legs_list.append(Leg("buy", target, 1.0))
-            reasons.append(
-                f"move {plan['move_from']} into {target}: the round trip adds {gain_pct:.2f} percent of gold weight after costs"
-            )
-            return _signal("SELL", tuple(legs_list), feat, obs, settings, gain_pct * 100, reasons, obs.ts)
-    if held:
-        return None
-    if plan["cheap"] is None:
-        return None
     reasons.append(f"deploy into {plan['cheap']}, the cheaper pure gram; cash does not add gold weight")
     return _signal("BUY", (Leg("buy", str(plan["cheap"]), 1.0),), feat, obs, settings, 0.0, reasons, obs.ts)

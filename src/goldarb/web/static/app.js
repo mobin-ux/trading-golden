@@ -151,7 +151,16 @@ function reason(text) {
     [/^smaller discrepancy is visible \(z=([-0-9.]+)\) but it stays inside the entry band$/, (_, z) => `اختلاف کوچک دیده می‌شود (${num(z)}) اما هنوز به حد ورود نرسیده و معامله نمی‌شود.`],
     [/^Tehran gold is ([-0-9.]+) percent rich versus token gold$/, (_, n) => `طلای تهران ${num(n)} درصد از طلای توکن گران‌تر است.`],
     [/^Tehran gold is ([-0-9.]+) percent cheap versus token gold$/, (_, n) => `طلای تهران ${num(n)} درصد از طلای توکن ارزان‌تر است.`],
-    [/^cross-spread z=([-0-9.]+)$/, (_, z) => `نمره فاصله از میانگین ${num(z)} است و خودش دلیل جابه‌جایی نیست.`],
+    [/^Tehran gold is ([-0-9.]+) percent rich versus spot gold$/, (_, n) => `طلای تهران ${num(n)} درصد از انس نقدی گران‌تر است.`],
+    [/^Tehran gold is ([-0-9.]+) percent cheap versus spot gold$/, (_, n) => `طلای تهران ${num(n)} درصد از انس نقدی ارزان‌تر است.`],
+    [/^token gold is ([-0-9.]+) percent rich versus spot gold$/, (_, n) => `طلای توکن ${num(n)} درصد از انس نقدی گران‌تر است.`],
+    [/^token gold is ([-0-9.]+) percent cheap versus spot gold$/, (_, n) => `طلای توکن ${num(n)} درصد از انس نقدی ارزان‌تر است.`],
+    [/^Tehran is rich versus spot, but the token is richer still$/, () => "تهران نسبت به انس گران است، اما توکن از آن هم گران‌تر است. فروش به توکن وزن طلا را کم می‌کند."],
+    [/^level z=([-0-9.]+)$/, (_, z) => `نمره فاصله در پنجره بلند ${num(z)} است.`],
+    [/^cross-spread z=([-0-9.]+)$/, (_, z) => `نمره فاصله کوتاه‌مدت ${num(z)} است و خودش دلیل جابه‌جایی نیست.`],
+    [/^already in (.+), the cheaper pure gram$/, (_, name) => `الان در ${venue(name)} هستیم؛ این بازار گرم خالص ارزان‌تری می‌دهد.`],
+    [/^(.+) is the cheaper pure gram, but that session is closed; cash waits instead of buying the richer open venue$/, (_, name) => `${venue(name)} گرم خالص ارزان‌تری دارد، اما آن بازار بسته است. نقد می‌ماند و بازار گران‌ترِ باز خریده نمی‌شود.`],
+    [/^Tehran gold is cheaper, but that session is closed; keep (.+) until the switch can fill$/, (_, names) => `طلای تهران ارزان‌تر است، اما آن بازار بسته است. ${names.split(", ").map(venue).join("، ")} تا زمان جابه‌جایی می‌ماند.`],
     [/^move (.+) into (.+): the round trip adds ([-0-9.]+) percent of gold weight after costs$/, (_, source, target, gain) => `از ${venue(source)} به ${venue(target)} بروید. این رفت‌وبرگشت بعد از هزینه حدود ${num(gain)} درصد به وزن طلا اضافه می‌کند.`],
     [/^the other market does not add gold weight after costs$/, () => "بازار دیگر، بعد از کارمزد و اختلاف خریدوفروش، وزن طلا را زیاد نمی‌کند."],
     [/^deploy into (.+), the cheaper pure gram; cash does not add gold weight$/, (_, name) => `ورود به ${venue(name)}؛ این بازار گرم خالص ارزان‌تری می‌دهد و نگه داشتن تومان وزن طلا را زیاد نمی‌کند.`],
@@ -531,7 +540,11 @@ function renderDesk(book) {
     ? "به‌خاطر افت موجودی طلا، خرید جدید متوقف است."
     : arb.clears
       ? `طلا را از ${venue(arb.move_from)} به ${venue(arb.move_to)} ببرید. این جابه‌جایی بعد از هزینه حدود ${fmt(arb.gain_pct, 2)} درصد به وزن طلا اضافه می‌کند.`
-      : steps.length
+      : arb.session_blocked
+        ? `جابه‌جایی از ${venue(arb.move_from)} به ${venue(arb.move_to)} بعد از هزینه به‌صرفه است، اما بازار تهران بسته است.`
+        : arb.wait_for
+          ? `${venue(arb.wait_for)} ارزان‌تر است. تا باز شدن آن بازار، خرید بازار گران‌تر انجام نمی‌شود.`
+          : steps.length
         ? "برای نزدیک شدن به هدف، این جابه‌جایی‌ها پیشنهاد می‌شود. اختلاف قیمت سود قطعی نیست."
         : "بعد از هزینه، جابه‌جایی وزن طلا را زیاد نمی‌کند.";
   const stepRows = steps.length
@@ -559,7 +572,11 @@ function renderArb(arb) {
   }
   const move = arb.clears
     ? `از ${venue(arb.move_from)} به ${venue(arb.move_to)}؛ هر ۱۰۰ گرم خالص حدود ${fmt(arb.gain_pct, 2)} گرم بیشتر`
-    : "بعد از کارمزد و اختلاف خریدوفروش، جابه‌جایی وزن طلا را زیاد نمی‌کند";
+    : arb.session_blocked
+      ? "جابه‌جایی به‌صرفه است، اما بازار تهران بسته است"
+      : arb.wait_for
+        ? `${venue(arb.wait_for)} ارزان‌تر است و تا باز شدن آن بازار صبر می‌شود`
+        : "بعد از کارمزد و اختلاف خریدوفروش، جابه‌جایی وزن طلا را زیاد نمی‌کند";
   const bubble = (value, rich, cheap) => {
     if (value == null || !Number.isFinite(Number(value))) return ["", ""];
     if (value > 0) return [rich, "sell"];
@@ -573,7 +590,7 @@ function renderArb(arb) {
     tile("حباب تهران نسبت به توکن", arb.cross_pct == null ? "—" : fmt(arb.cross_pct, 2) + "٪", cross[0], cross[1]),
     tile("حباب تهران نسبت به انس", arb.spot_pct == null ? "—" : fmt(arb.spot_pct, 2) + "٪", spot[0], spot[1]),
     tile("حباب توکن نسبت به انس", arb.token_pct == null ? "—" : fmt(arb.token_pct, 2) + "٪", token[0], token[1]),
-    tile("جابه‌جایی سرمایه", arb.clears ? "انجام شود" : "نگه دارید", move, arb.clears ? "buy" : ""),
+    tile("جابه‌جایی سرمایه", arb.clears ? "انجام شود" : arb.session_blocked || arb.wait_for ? "صبر" : "نگه دارید", move, arb.clears ? "buy" : ""),
   ].join("");
 }
 
@@ -610,7 +627,7 @@ function render(body) {
     tile("قیمت ۱۸ عیار، تومان", fmt(k.gold_18k, 0)),
     tile("ارزش منصفانه با دلار آزاد", fmt(k.fair_free, 0)),
     tile("اختلاف با ارزش منصفانه", k.bubble_free_pct == null ? "—" : fmt(k.bubble_free_pct, 2) + "٪"),
-    tile("نمره فاصله از میانگین", fmt(k.z, 2)),
+    tile("نمره فاصله از میانگین", fmt(k.z_level == null ? k.z : k.z_level, 2), k.z == null ? "" : `نمره کوتاه‌مدت ${fmt(k.z, 2)}`),
     tile("امتیاز موقعیت", fmt(body.score, 1)),
     tile("تصمیم", ACTIONS[k.signal_action] || "—"),
     tile("صرف احتمالی", fmt(k.edge_bps, 1)),

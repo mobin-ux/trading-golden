@@ -23,7 +23,7 @@ cp .env.example .env   # optional keys: BRSAPI_KEY, NAVASAN_KEY, GOLDAPI_KEY, ME
 
 ```bash
 goldarb fetch-once                  # one snapshot, advisory signal, no fill
-goldarb run                         # refresh every 60s, paper-trade, serve the dashboard
+goldarb run                         # refresh every 30s, paper-trade, serve the dashboard
 goldarb run --serve-only            # dashboard only
 goldarb download-history --out data/history
 goldarb backtest --history data/history --db data/goldarb.sqlite
@@ -38,7 +38,7 @@ Live ticks, signals, trades, and provider status are stored outside the applicat
 
 ## Strategy
 
-The trade is the log gap between the domestic pure-gram price and the PAXG (or XAUT) pure-gram price. An Ornstein-Uhlenbeck fit on that gap proposes a switch only when the expected reversion clears round-trip fees, the spread, and a margin. Cash is held only when the expected wait beats a configurable Toman inflation drift. The first deployment buys the cheapest open venue in pure-gram terms. Fills walk the next tick's book. Tehran hours default to Saturday–Wednesday, 11:00–18:00 Asia/Tehran.
+The trade compares the Tehran pure gram with the Nobitex token and with spot gold times the free-market dollar. A switch happens on the first tick where selling the held venue and buying the cheaper one adds pure grams after fees, the spread, and a margin. The short z-score is context. A slower level fit keeps a session-long bubble from looking ordinary. If Tehran is the cheaper gram but the session is closed, cash waits instead of buying the richer token, and a held token stays until the switch can fill. Fills walk the next tick's book. Tehran hours default to Saturday–Wednesday, 11:00–18:00 Asia/Tehran.
 
 1,000,000 Toman cannot buy one gram at current prices or 0.001 oz of PAXG. Paper minimums are therefore small (`min_gram_18k` 0.0001, `min_oz` 1e-5). Set `costs.enforce_exchange_minimums` to true to refuse those sizes.
 

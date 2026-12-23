@@ -70,6 +70,20 @@ def client_key(request: Request) -> str:
     return real or peer or "local"
 
 
+def _score_z(latest: dict, arb: dict | None) -> float | None:
+    """Prefer the slow gap. A 40-bar z flips while a session-long bubble is still open."""
+    values: list[float] = []
+    for key in ("z_level", "z"):
+        raw = latest.get(key)
+        if raw is not None:
+            values.append(float(raw))
+    if arb and arb.get("cross_pct") is not None:
+        values.append(float(arb["cross_pct"]))
+    if not values:
+        return None
+    return max(values, key=abs)
+
+
 def _arb(latest: dict | None) -> dict | None:
     """The plan stored with the tick, or the same math on an older tick that has only mids."""
     if not latest:
@@ -168,7 +182,7 @@ def create_app(repo: Repository, rate_per_minute: int = 120, refresh=None) -> Fa
         origin = latest.get("origin") if latest else None
         score = None
         if latest:
-            score = opportunity_score(latest.get("z"), latest.get("edge_bps"), latest.get("quality"))
+            score = opportunity_score(_score_z(latest, _arb(latest)), latest.get("edge_bps"), latest.get("quality"))
         return {
             "origin": origin,
             "score": score,

@@ -133,7 +133,7 @@ def decide(
 ) -> Signal:
     reasons: list[str] = list(feat.notes)
     if not feat.ready:
-        early = _from_plan(feat, obs, portfolio, settings, reasons, wide_only=True)
+        early = _from_plan(feat, obs, portfolio, settings, reasons, wide_only=False)
         if early is not None:
             return early
         return _signal("WAIT", (), feat, obs, settings, 0.0, reasons or ["warming up"], obs.ts)
@@ -184,10 +184,8 @@ def decide(
             reasons.append("the other market does not add gold weight after costs")
         return _signal("HOLD", (), feat, obs, settings, float(plan["gain_pct"] or 0.0), reasons, obs.ts)
 
-    gain = _best_gain(obs, settings, str(plan["cheap"]))
-    fraction = 1.0 if gain is None else stake_fraction(gain, settings)
     reasons.append(f"deploy into {plan['cheap']}, the cheaper pure gram; cash does not add gold weight")
-    return _signal("BUY", (Leg("buy", str(plan["cheap"]), fraction),), feat, obs, settings, 0.0, reasons, obs.ts)
+    return _signal("BUY", (Leg("buy", str(plan["cheap"]), 1.0),), feat, obs, settings, 0.0, reasons, obs.ts)
 
 
 def _best_gain(obs: Observation, settings: Settings, target: str) -> float | None:
@@ -197,7 +195,7 @@ def _best_gain(obs: Observation, settings: Settings, target: str) -> float | Non
 
 
 def _from_plan(feat, obs, portfolio, settings, reasons, *, wide_only: bool):
-    """Trade the gold-weight gap. Before the spread model is ready, only a wide gap qualifies."""
+    """Trade the gold-weight gap as soon as a venue quote is usable."""
     if obs.basis == "futures" and feat.x_proxy:
         return None
     plan = assess(obs, portfolio, settings)
@@ -206,8 +204,6 @@ def _from_plan(feat, obs, portfolio, settings, reasons, *, wide_only: bool):
     if gain_pct <= 0 and cheap:
         cross = _best_gain(obs, settings, str(cheap))
         gain_pct = 0.0 if cross is None else cross * 100.0
-    if wide_only and gain_pct < 0.40:
-        return None
     held = holdings(portfolio)
     if plan["cross_pct"] is not None and not wide_only:
         side = "rich" if plan["cross_pct"] > 0 else "cheap"
@@ -217,16 +213,15 @@ def _from_plan(feat, obs, portfolio, settings, reasons, *, wide_only: bool):
     margin = float(settings.strategy["margin_bps"]) / 10000
     if plan["clears"] and plan["move_to"]:
         target = str(plan["move_to"])
-        fraction = stake_fraction(gain_pct / 100.0, settings)
         legs_list: list[Leg] = []
         for name in held:
             if name == target or not venue_open(obs, name) or not quality_ok(obs, name):
                 continue
             gain = gram_gain(obs, name, target, settings)
             if gain is not None and gain > margin:
-                legs_list.append(Leg("sell", name, fraction))
+                legs_list.append(Leg("sell", name, 1.0))
         if legs_list:
-            legs_list.append(Leg("buy", target, fraction))
+            legs_list.append(Leg("buy", target, 1.0))
             reasons.append(
                 f"move {plan['move_from']} into {target}: the round trip adds {gain_pct:.2f} percent of gold weight after costs"
             )
@@ -235,7 +230,5 @@ def _from_plan(feat, obs, portfolio, settings, reasons, *, wide_only: bool):
         return None
     if plan["cheap"] is None:
         return None
-    gain = _best_gain(obs, settings, str(plan["cheap"]))
-    fraction = 1.0 if gain is None else stake_fraction(gain, settings)
     reasons.append(f"deploy into {plan['cheap']}, the cheaper pure gram; cash does not add gold weight")
-    return _signal("BUY", (Leg("buy", str(plan["cheap"]), fraction),), feat, obs, settings, 0.0, reasons, obs.ts)
+    return _signal("BUY", (Leg("buy", str(plan["cheap"]), 1.0),), feat, obs, settings, 0.0, reasons, obs.ts)

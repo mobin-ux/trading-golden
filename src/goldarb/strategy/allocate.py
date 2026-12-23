@@ -64,7 +64,7 @@ def allocate(obs: Observation, feat: Features, portfolio: Portfolio, signal: Sig
 
     gold_t, paxg_t, xaut_t, cash_t = gold, paxg, xaut, cash
     cap = float(settings.strategy["max_venue_weight"]) * total
-    if feat.ready and signal.legs:
+    if signal.legs and not portfolio.killed:
         for leg in signal.legs:
             if leg.side != "sell":
                 continue
@@ -98,7 +98,7 @@ def allocate(obs: Observation, feat: Features, portfolio: Portfolio, signal: Sig
             cash_t -= spend
 
     scale = _vol_scale(feat, settings) * _quality_factor(obs)
-    if not feat.ready or portfolio.killed:
+    if portfolio.killed or (not feat.ready and not signal.legs):
         scale = 0.0
     reserve = cash_t * (1.0 - scale)
     idle = cash_t - reserve

@@ -27,7 +27,7 @@ strategy:
   near_miss_z: 0.75
   default_horizon_bars: 10
   max_horizon_bars: 40
-  cooldown_bars: 3
+  cooldown_bars: 1
   vol_target: 0.02
   ewma_lambda: 0.94
   max_venue_weight: 1.0

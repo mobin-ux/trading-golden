@@ -25,8 +25,8 @@ strategy:
   min_history: 30
   entry_z: 1.25
   margin_bps: 15
-  # A new switch needs a wider edge than the margin used to keep the current metal.
-  entry_margin_bps: 25
+  # A new switch uses the same gram margin as the hold, plus slippage. A wider floor left confirmed edges unused.
+  entry_margin_bps: 15
   degraded_margin_mult: 1.5
   # A USDT gap versus the free dollar can move the token price without a gold edge.
   usdt_gap_widen_pct: 1.0

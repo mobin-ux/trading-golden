@@ -163,6 +163,7 @@ def test_dashboard_empty_state(tmp_path):
     assert "نمای کلی" in page.text
     assert "سرمایه آزمایشی" in page.text
     assert 'id="arb"' in page.text
+    assert 'id="scan"' in page.text
 
 
 def test_visitors_behind_one_proxy_do_not_share_a_limit(tmp_path):
@@ -202,10 +203,13 @@ def test_dashboard_reads_a_seeded_book(settings, tmp_path):
     assert isinstance(body["arb"], dict)
     assert "cross_pct" in body["arb"]
     assert body["arb"]["hurdle_bps"] >= body["arb"]["hold_margin_bps"]
+    assert body["scan"]["venues"]
+    assert body["scan"]["plan"]["hurdle_bps"] == body["arb"]["hurdle_bps"]
     assert body["books"]["mandate"]["cash_toman"] == 100_000_000
     assert body["books"]["mandate"]["initial_pure_grams"] > 0
     assert [row["key"] for row in body["books"]["periods"]] == ["day", "week", "month", "year"]
     assert body["books"]["performance"]["ticks"] > 0
     page = client.get("/")
     assert "گلدآرب" in page.text
+    assert 'id="scan"' in page.text
     assert body["score"] is None or isinstance(body["score"], float)

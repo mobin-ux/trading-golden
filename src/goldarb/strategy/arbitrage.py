@@ -91,10 +91,20 @@ def _held(portfolio: Portfolio) -> list[str]:
     return found
 
 
-def _best_move(obs: Observation, sources: list[str], targets: dict[str, float], settings: Settings):
+def _best_move(
+    obs: Observation,
+    sources: list[str],
+    targets: dict[str, float],
+    settings: Settings,
+    feat: Features | None = None,
+):
     best_gain = None
     best_from = None
     best_to = None
+    best_clear = None
+    clear_from = None
+    clear_to = None
+    clear_hurdle = None
     for source in sources:
         for target in targets:
             if target == source:
@@ -102,19 +112,61 @@ def _best_move(obs: Observation, sources: list[str], targets: dict[str, float], 
             gain = gram_gain(obs, source, target, settings)
             if gain is None:
                 continue
+            hurdle = entry_hurdle(obs, settings, feat, source, target)
             if best_gain is None or gain > best_gain:
                 best_gain, best_from, best_to = gain, source, target
-    return best_gain, best_from, best_to
+            if gain > hurdle and (best_clear is None or gain > best_clear):
+                best_clear, clear_from, clear_to, clear_hurdle = gain, source, target, hurdle
+    if best_clear is not None:
+        return best_clear, clear_from, clear_to, clear_hurdle, True
+    chosen_hurdle = None
+    if best_from and best_to:
+        chosen_hurdle = entry_hurdle(obs, settings, feat, best_from, best_to)
+    return best_gain, best_from, best_to, chosen_hurdle, False
 
 
-def entry_hurdle(obs: Observation, settings: Settings, feat: Features | None = None) -> float:
-    """Stricter than the hold margin. A switch needs more edge than merely keeping the cheaper gram."""
+def _has_book(obs: Observation, instrument: str) -> bool:
+    book = obs.books.get(instrument)
+    if not book:
+        return False
+    bids, asks = book
+    return any(level.price > 0 and level.qty > 0 for level in (*bids, *asks))
+
+
+def _leg_unreliable(obs: Observation, instrument: str) -> bool:
+    """A Nobitex book is the fill price. Single-source token quotes with a book stay usable."""
+    key = {"gold_18k": "gold_18k", "paxg": "paxg_toman", "xaut": "xaut_toman"}[instrument]
+    quality = obs.quality.get(key, "bad")
+    if quality == "bad":
+        return True
+    if quality != "degraded":
+        return False
+    if instrument == "gold_18k":
+        return True
+    return not _has_book(obs, instrument)
+
+
+def entry_hurdle(
+    obs: Observation,
+    settings: Settings,
+    feat: Features | None = None,
+    source: str | None = None,
+    target: str | None = None,
+) -> float:
+    """Entry edge after costs. Slippage stays inside the band. Unreliable legs raise it."""
     strategy = settings.strategy
     hold = float(strategy["margin_bps"]) / 10000
     hurdle = max(hold, float(strategy.get("entry_margin_bps") or strategy["margin_bps"]) / 10000)
     hurdle += float(strategy.get("slippage_bps") or 0.0) / 10000
-    watched = ("gold_18k", "paxg_toman", "xaut_toman", "xau_usd", "usdt", "usd_free")
-    if any(obs.quality.get(name) == "degraded" for name in watched):
+    legs = [name for name in (source, target) if name]
+    if legs:
+        unreliable = any(_leg_unreliable(obs, name) for name in legs)
+    else:
+        unreliable = obs.quality.get("gold_18k") == "degraded" or any(
+            obs.quality.get(name) == "degraded" and not _has_book(obs, venue)
+            for name, venue in (("paxg_toman", "paxg"), ("xaut_toman", "xaut"))
+        )
+    if unreliable:
         hurdle *= float(strategy.get("degraded_margin_mult") or 1.0)
     gap = None
     if feat is not None and feat.usdt_gap_pct is not None:
@@ -122,7 +174,8 @@ def entry_hurdle(obs: Observation, settings: Settings, feat: Features | None = N
     elif obs.usdt and obs.usd_free and obs.usd_free > 0:
         gap = abs(obs.usdt / obs.usd_free - 1.0) * 100.0
     widen = float(strategy.get("usdt_gap_widen_pct") or 0.0)
-    if gap is not None and widen > 0 and gap >= widen:
+    token_leg = (not legs) or any(name in {"paxg", "xaut"} for name in legs)
+    if token_leg and gap is not None and widen > 0 and gap >= widen:
         hurdle *= float(strategy.get("usdt_gap_margin_mult") or 1.0)
     if (
         feat is not None
@@ -140,7 +193,11 @@ def _book_side(obs: Observation, instrument: str, side: str) -> bool:
     book = obs.books.get(instrument)
     if not book:
         return True
-    levels = book[0] if side == "sell" else book[1]
+    bids, asks = book
+    # Tehran 18k is a shop quote, not an order book. An empty ladder there is missing depth, not a zero book.
+    if instrument == "gold_18k" and not bids and not asks:
+        return True
+    levels = bids if side == "sell" else asks
     return any(level.price > 0 and level.qty > 0 for level in levels)
 
 
@@ -183,26 +240,33 @@ def _raw_assess(obs: Observation, portfolio: Portfolio, settings: Settings, feat
     tradable_held = [name for name in held if name in costs]
     hold_margin = float(settings.strategy["margin_bps"]) / 10000
     hurdle = entry_hurdle(obs, settings, feat)
-    best_gain, best_from, best_to = _best_move(obs, tradable_held, costs, settings)
-    clears = best_gain is not None and best_gain > hurdle
-    blocked_gain, blocked_from, blocked_to = _best_move(
+    best_gain, best_from, best_to, move_hurdle, clears = _best_move(obs, tradable_held, costs, settings, feat)
+    if move_hurdle is not None:
+        hurdle = move_hurdle
+    blocked_gain, blocked_from, blocked_to, blocked_hurdle, blocked_clears = _best_move(
         obs,
         [name for name in held if name not in tradable_held],
         costs,
         settings,
+        feat,
     )
-    session_blocked = (not clears) and blocked_gain is not None and blocked_gain > hurdle
+    session_blocked = (not clears) and blocked_clears
     wait_for = None
     if cheap_quoted and cheap and cheap_quoted not in costs and cheap_quoted in quoted_costs:
         closed_cost = quoted_costs[cheap_quoted]
         open_cost = costs[cheap]
-        if closed_cost > 0 and open_cost / closed_cost - 1.0 > hurdle:
+        wait_hurdle = entry_hurdle(obs, settings, feat, None, cheap_quoted)
+        if closed_cost > 0 and open_cost / closed_cost - 1.0 > wait_hurdle:
             wait_for = cheap_quoted
+            hurdle = wait_hurdle
     shown_gain = best_gain if best_gain is not None else blocked_gain
+    if session_blocked and blocked_hurdle is not None:
+        hurdle = blocked_hurdle
     fx_blocked = fx_disagrees(obs, settings, cross, facts["bubble_free_pct"])
     depth_blocked = False
     if clears and not depth_ok(obs, best_from, best_to):
         depth_blocked = True
+    cost_clears = clears
     if fx_blocked or depth_blocked:
         clears = False
         session_blocked = False
@@ -224,7 +288,7 @@ def _raw_assess(obs: Observation, portfolio: Portfolio, settings: Settings, feat
         "clears": clears,
         "fx_blocked": fx_blocked,
         "depth_blocked": depth_blocked,
-        "raw_clears": best_gain is not None and best_gain > hurdle and not fx_blocked and not depth_blocked,
+        "raw_clears": cost_clears and not fx_blocked and not depth_blocked,
         "raw_from": best_from,
         "raw_to": best_to,
     }

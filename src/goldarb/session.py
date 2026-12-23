@@ -13,8 +13,8 @@ from goldarb.models import Fill, Leg, Observation, Portfolio, Signal
 from goldarb.observe import bar_observation, observation_from_payload, observation_from_states
 from goldarb.providers.hub import ProviderHub
 from goldarb.storage.sqlite_repo import Repository
+from goldarb.analytics.scan import scan
 from goldarb.strategy.allocate import allocate
-from goldarb.strategy.arbitrage import assess
 from goldarb.strategy.decide import decide
 
 log = logging.getLogger("goldarb.session")
@@ -87,7 +87,9 @@ def payload_from(
     }
     if settings is not None:
         body["allocation"] = allocate(obs, feat, portfolio, signal, settings)
-        body["arb"] = assess(obs, portfolio, settings, feat, history)
+        report = scan(obs, portfolio, settings, feat, history)
+        body["arb"] = report["plan"]
+        body["scan"] = report
     return body
 
 

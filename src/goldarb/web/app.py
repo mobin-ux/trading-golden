@@ -102,6 +102,32 @@ def _feat(latest: dict):
     )
 
 
+def _scan(latest: dict | None, ticks: list | None = None) -> dict | None:
+    """The scan stored with the tick, or the same ranking rebuilt from stored mids."""
+    if not latest:
+        return None
+    stored = latest.get("scan")
+    if isinstance(stored, dict) and stored.get("venues") and stored.get("plan"):
+        return stored
+    try:
+        from goldarb.config import load_settings
+        from goldarb.analytics.scan import scan
+        from goldarb.models import Portfolio
+        from goldarb.observe import observation_from_payload
+
+        obs = observation_from_payload(latest)
+        book = Portfolio(
+            cash_toman=float(latest.get("cash") or 0),
+            grams_18k=float(latest.get("grams_18k") or 0),
+            paxg_oz=float(latest.get("paxg_oz") or 0),
+            xaut_oz=float(latest.get("xaut_oz") or 0),
+        )
+        history = [observation_from_payload(row) for row in (ticks or []) if row.get("ts")]
+        return scan(obs, book, load_settings(), _feat(latest), history)
+    except Exception:
+        return stored if isinstance(stored, dict) else None
+
+
 def _arb(latest: dict | None, ticks: list | None = None) -> dict | None:
     """The plan stored with the tick, or the same math on an older tick that has only mids."""
     if not latest:
@@ -206,6 +232,7 @@ def create_app(repo: Repository, rate_per_minute: int = 120, refresh=None) -> Fa
             "origin": origin,
             "score": score,
             "arb": _arb(latest, ticks),
+            "scan": _scan(latest, ticks),
             "kpis": latest,
             "series": {
                 "ts": [row.get("ts") for row in ticks],

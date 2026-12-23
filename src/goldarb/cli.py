@@ -1,4 +1,4 @@
-"""Command line: run, fetch-once, backtest, walkforward, download-history, report."""
+"""Command line: run, fetch-once, analyze, backtest, walkforward, download-history, report."""
 
 from __future__ import annotations
 
@@ -20,6 +20,9 @@ from goldarb.history.download import align_history, download_nobitex, download_t
 from goldarb.logging_setup import configure_logging, log_event
 from goldarb.models import dumps_signal
 from goldarb.report_html import render_report
+from goldarb.analytics.features import features_at
+from goldarb.analytics.scan import scan
+from goldarb.observe import observation_from_payload
 from goldarb.session import Session, persist_backtest
 from goldarb.storage import open_repository
 from goldarb.storage.sqlite_repo import Repository
@@ -65,6 +68,51 @@ def _print_backtest(result, settings: Settings, trials: int) -> None:
     paxg = run_benchmark(result.bars, settings, "paxg")
     print(f"buy-and-hold domestic pure grams {domestic.portfolio.pure_grams():.6f}")
     print(f"buy-and-hold paxg pure grams {paxg.portfolio.pure_grams():.6f}")
+
+
+def _portfolio_from_tick(settings: Settings, row: dict | None):
+    from goldarb.models import Portfolio
+
+    if not row:
+        return Portfolio(cash_toman=float(settings.cash_toman))
+    cash = row.get("cash")
+    return Portfolio(
+        cash_toman=float(settings.cash_toman if cash is None else cash),
+        grams_18k=float(row.get("grams_18k") or 0),
+        paxg_oz=float(row.get("paxg_oz") or 0),
+        xaut_oz=float(row.get("xaut_oz") or 0),
+        killed=bool(row.get("killed")),
+    )
+
+
+def cmd_analyze(args) -> int:
+    """Print the live venue ranking and the after-cost switch. Does not fill."""
+    settings = _settings(args.db)
+    configure_logging(settings.log_level)
+    repo = open_repository(settings.db_path)
+    if args.stored:
+        rows = repo.ticks(max(2, int(settings.strategy.get("confirm_bars") or 1)))
+        if not rows:
+            print("no stored tick", file=sys.stderr)
+            return 2
+        history = [observation_from_payload(row) for row in rows]
+        obs = history[-1]
+        feat = features_at(history, settings.strategy)
+        report = scan(obs, _portfolio_from_tick(settings, rows[-1]), settings, feat, history)
+    else:
+        session = Session(settings, repo)
+        result = asyncio.run(session.fetch_once())
+        report = scan(
+            result["observation"],
+            session.portfolio,
+            settings,
+            result["features"],
+            session.history,
+        )
+        report["signal"] = dumps_signal(result["signal"])
+        report["note"] = "analyze stores an advisory tick. It does not fill."
+    print(json.dumps(report, indent=2, default=str))
+    return 0
 
 
 def cmd_fetch_once(args) -> int:
@@ -214,6 +262,11 @@ def build_parser() -> argparse.ArgumentParser:
     once = sub.add_parser("fetch-once", help="Fetch one snapshot and store an advisory signal. No fill.")
     once.add_argument("--db", default=None)
     once.set_defaults(func=cmd_fetch_once)
+
+    analyze = sub.add_parser("analyze", help="Rank the traded gold venues and print the after-cost switch. No fill.")
+    analyze.add_argument("--db", default=None)
+    analyze.add_argument("--stored", action="store_true", help="Use the last stored tick instead of fetching.")
+    analyze.set_defaults(func=cmd_analyze)
 
     backtest = sub.add_parser("backtest", help="Event-driven paper backtest.")
     backtest.add_argument("--history", default=None, help="Directory of downloaded daily CSVs.")

@@ -5,7 +5,8 @@ from __future__ import annotations
 from goldarb.config import Settings
 from goldarb.constants import OZ_GRAMS, PURITY_18K
 from goldarb.models import Features, Leg, Observation, Portfolio, Signal
-from goldarb.strategy.arbitrage import assess, gram_gain
+from goldarb.analytics.scan import scan
+from goldarb.strategy.arbitrage import gram_gain
 
 
 def _fee_rate(instrument: str, settings: Settings) -> float:
@@ -211,8 +212,16 @@ def decide(
             return _signal("HOLD", (), feat, obs, settings, 0.0, reasons, obs.ts)
         return _signal("WAIT", (), feat, obs, settings, 0.0, reasons, obs.ts)
 
-    plan = assess(obs, portfolio, settings, feat, history)
+    report = scan(obs, portfolio, settings, feat, history)
+    plan = report["plan"]
     _analysis(feat, plan, reasons)
+    if report.get("ranked_open"):
+        reasons.append("open venues ranked by pure-gram cost: " + ", ".join(report["ranked_open"]))
+    best = report.get("best_switch")
+    if best and best.get("gain_bps") is not None:
+        reasons.append(
+            f"best switch {best['source']} to {best['target']} adds {best['gain_bps']:.1f} bp after costs"
+        )
     if plan.get("hurdle_bps") is not None:
         reasons.append(f"switch needs more than {plan['hurdle_bps']:.0f} bp of gold weight after costs")
     if plan.get("fx_blocked"):

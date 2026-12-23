@@ -171,6 +171,8 @@ function reason(text) {
     [/^the visible book cannot fill the switch$/, () => "دفتر سفارشِ دیده‌شده برای پر کردن این جابه‌جایی حجم ندارد."],
     [/^the cheaper gram is not confirmed on consecutive ticks$/, () => "گرم ارزان‌تر هنوز در دو نوبت پشت‌سرهم تأیید نشده است."],
     [/^cash waits until the cheaper gram is confirmed on consecutive ticks$/, () => "نقد می‌ماند تا گرم ارزان‌تر در دو نوبت پشت‌سرهم تأیید شود."],
+    [/^open venues ranked by pure-gram cost: (.+)$/, (_, names) => `بازارهای باز، از ارزان به گران بر حسب گرم خالص: ${names.split(", ").map(venue).join("، ")}.`],
+    [/^best switch (.+) to (.+) adds ([-0-9.]+) bp after costs$/, (_, source, target, gain) => `بهترین جابه‌جایی از ${venue(source)} به ${venue(target)} بعد از هزینه ${num(gain)} در ده‌هزار به وزن طلا اضافه می‌کند.`],
     [/^spot gold is unavailable, so the futures print is shown and is not traded$/, () => "انس نقدی در دسترس نیست. قیمت آتی فقط نمایش داده می‌شود و با آن معامله نمی‌کنیم."],
     [/^BRSAPI_KEY is not set$/, () => "کلید منبع بازار تنظیم نشده است."],
     [/^NAVASAN_KEY is not set$/, () => "کلید نوسان تنظیم نشده است."],
@@ -575,6 +577,48 @@ function renderDesk(book) {
   document.getElementById("decision").innerHTML = `<h2>تصمیم این نوبت: ${esc(ACTIONS[decision.action] || "—")}</h2><p>${esc(headline)}</p>${whyHtml}${stepRows}`;
 }
 
+function renderScan(scan) {
+  const host = document.getElementById("scan");
+  if (!host) return;
+  if (!scan || !Array.isArray(scan.venues) || !scan.venues.length) {
+    host.innerHTML = '<p class="empty">هنوز قیمت بازارها برای سنجش کافی نیست.</p>';
+    return;
+  }
+  const action = { switch: "جابه‌جایی", hold: "نگهداری", wait: "صبر", deploy: "ورود" }[scan.action] || scan.action || "—";
+  const best = scan.best_switch;
+  const bestText = best
+    ? `از ${venue(best.source)} به ${venue(best.target)}؛ ${fmt(best.gain_bps, 1)} در ده‌هزار`
+    : "جابه‌جاییِ بعد از هزینه، وزن طلا را زیاد نمی‌کند";
+  const criteria = scan.criteria || {};
+  const venueRows = scan.venues.map((row) => `<tr>
+      <td>${esc(venue(row.venue))}</td>
+      <td dir="ltr">${row.rank == null ? "—" : fmt(row.rank, 0)}</td>
+      <td>${row.open ? "باز" : row.quoted ? "بسته" : "نامعتبر"}</td>
+      <td>${esc({ good: "خوب", degraded: "یک منبع", bad: "نامعتبر" }[row.quality] || row.quality || "—")}</td>
+      <td dir="ltr">${fmt(row.buy_cost, 0)}</td>
+      <td dir="ltr">${fmt(row.sell_proceeds, 0)}</td>
+    </tr>`).join("");
+  const blockers = { quality: "کیفیت قیمت", session: "بازار بسته", depth: "عمق دفتر", costs: "هزینه" };
+  const switchRows = (scan.switches || []).map((row) => `<tr>
+      <td>از ${esc(venue(row.source))} به ${esc(venue(row.target))}</td>
+      <td dir="ltr">${fmt(row.gain_bps, 1)}</td>
+      <td dir="ltr">${fmt(row.hurdle_bps, 1)}</td>
+      <td class="${row.clears ? "buy" : ""}">${row.clears ? "انجام شود" : "انجام نشود"}</td>
+      <td>${esc((row.blockers || []).map((name) => blockers[name] || name).join("، ") || "—")}</td>
+    </tr>`).join("");
+  host.innerHTML = `
+    <p>تصمیم این نوبت: ${esc(action)}. ${esc(bestText)}.</p>
+    <p>حد نگه داشتن ${fmt(criteria.hold_margin_bps, 0)} در ده‌هزار، حد ورود ${fmt(criteria.hurdle_bps, 0)} در ده‌هزار، لغزش ${fmt(criteria.slippage_bps, 0)} در ده‌هزار، تأیید ${fmt(criteria.confirm_bars, 0)} نوبت.</p>
+    <div class="table-scroll"><table>
+      <tr><th>بازار</th><th>رتبه</th><th>وضعیت</th><th>کیفیت</th><th>هزینه خرید هر گرم خالص</th><th>دریافتی فروش هر گرم خالص</th></tr>
+      ${venueRows}
+    </table></div>
+    <div class="table-scroll"><table>
+      <tr><th>جابه‌جایی</th><th>صرف، در ده‌هزار</th><th>حد ورود</th><th>نتیجه</th><th>مانع</th></tr>
+      ${switchRows}
+    </table></div>`;
+}
+
 function renderArb(arb) {
   const host = document.getElementById("arb");
   if (!host) return;
@@ -632,6 +676,7 @@ function render(body) {
   document.getElementById("clock").textContent = k.ts ? when(k.ts) : "منتظر اولین قیمت";
   document.getElementById("status").innerHTML = statusHtml(k, body.storage);
   renderArb(body.arb);
+  renderScan(body.scan);
   document.getElementById("quotes").innerHTML = [
     tile("طلای ۱۸ عیار، تومان هر گرم", fmt(k.gold_18k, 0)),
     tile("تتر، تومان", fmt(k.usdt, 0)),

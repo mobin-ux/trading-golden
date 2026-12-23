@@ -23,6 +23,8 @@ cp .env.example .env   # optional keys: BRSAPI_KEY, NAVASAN_KEY, GOLDAPI_KEY, ME
 
 ```bash
 goldarb fetch-once                  # one snapshot, advisory signal, no fill
+goldarb analyze                     # rank the traded venues and print the after-cost switch, no fill
+goldarb analyze --stored            # same ranking from the last stored tick
 goldarb run                         # refresh every 30s, paper-trade, serve the dashboard
 goldarb run --serve-only            # dashboard only
 goldarb download-history --out data/history
@@ -38,7 +40,7 @@ Live ticks, signals, trades, and provider status are stored outside the applicat
 
 ## Strategy
 
-The trade compares the Tehran pure gram with the Nobitex token and with spot gold times the free-market dollar. A switch happens only after the same cheaper gram clears fees, the spread, a slippage allowance, and an entry band on consecutive ticks. The entry band is wider than the margin used to keep the current metal. Degraded quotes, a wide USDT gap versus the free dollar, and a spread that is still widening raise that band. A token gap that points the other way from spot gold, while USDT is away from the free dollar, is treated as a dollar-leg event and is not traded. A visible book with no size on the needed side is not treated as fillable. The short z-score is context. A slower level fit keeps a session-long bubble from looking ordinary. If Tehran is the cheaper gram but the session is closed, cash waits instead of buying the richer token, and a held token stays until the switch can fill. Fills walk the next tick's book. Tehran hours default to Saturday–Wednesday, 11:00–18:00 Asia/Tehran.
+Every refresh runs the same market scan the `analyze` command prints. It ranks Tehran 18k, PAXG, and XAUT by executable cost per pure gram, prices each switch after fees and the spread, and checks session, quote quality, USDT gap, book depth, and confirmation. A switch happens only after the same cheaper gram clears fees, the spread, a slippage allowance, and the gram margin on consecutive ticks. A Nobitex book is the fill price, so a single-source token quote with visible size does not raise the band by itself. A degraded domestic quote, a wide USDT gap versus the free dollar, and a spread that is still widening do raise that band. A token gap that points the other way from spot gold, while USDT is away from the free dollar, is treated as a dollar-leg event and is not traded. A visible book with no size on the needed side is not treated as fillable. The short z-score is context. A slower level fit keeps a session-long bubble from looking ordinary. If Tehran is the cheaper gram but the session is closed, cash waits instead of buying the richer token, and a held token stays until the switch can fill. Fills walk the next tick's book. Tehran hours default to Saturday–Wednesday, 11:00–18:00 Asia/Tehran. The live loop uses that scan on every price update and queues the paper trade when the scan clears.
 
 1,000,000 Toman cannot buy one gram at current prices or 0.001 oz of PAXG. Paper minimums are therefore small (`min_gram_18k` 0.0001, `min_oz` 1e-5). Set `costs.enforce_exchange_minimums` to true to refuse those sizes.
 

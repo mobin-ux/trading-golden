@@ -138,7 +138,8 @@ function reason(text) {
     [/^cross-spread z=([-0-9.]+): domestic gold is rich versus international$/, (_, z) => `فاصله ${num(z)}: طلای داخل از طلای جهانی گران‌تر است.`],
     [/^cross-spread z=([-0-9.]+): domestic gold is cheap versus international$/, (_, z) => `فاصله ${num(z)}: طلای داخل از طلای جهانی ارزان‌تر است.`],
     [/^domestic looks cheap, but the Tehran session is closed or the quote is bad$/, () => "طلای داخل ارزان به نظر می‌رسد، اما بازار تهران بسته است یا قیمت قابل اعتماد نیست."],
-    [/^already in (.+)$/, (_, name) => `الان در ${venue(name)} هستیم.`],
+    [/^already in (.+), the cheaper pure gram$/, (_, name) => `الان در ${venue(name)} هستیم؛ این بازار گرم خالص ارزان‌تری می‌دهد.`],
+    [/^already in (gold_18k|paxg|xaut|usdt|cash)$/, (_, name) => `الان در ${venue(name)} هستیم.`],
     [/^switch needs to exit (.+), and that session is closed$/, (_, names) => `برای جابه‌جایی باید از ${names.split(", ").map(venue).join("، ")} خارج شویم و آن بازار بسته است.`],
     [/^OU half-life is ([-0-9.]+) bars$/, (_, n) => `زمان تقریبی بازگشت به میانگین ${num(n)} نوبت است.`],
     [/^expected edge ([-0-9.]+) bps after costs, versus a ([-0-9.]+) bp margin$/, (_, edge, margin) => `صرف مورد انتظار بعد از هزینه ${num(edge)} در ده‌هزار است و حداقل لازم ${num(margin)} است.`],
@@ -158,7 +159,6 @@ function reason(text) {
     [/^Tehran is rich versus spot, but the token is richer still$/, () => "تهران نسبت به انس گران است، اما توکن از آن هم گران‌تر است. فروش به توکن وزن طلا را کم می‌کند."],
     [/^level z=([-0-9.]+)$/, (_, z) => `نمره فاصله در پنجره بلند ${num(z)} است.`],
     [/^cross-spread z=([-0-9.]+)$/, (_, z) => `نمره فاصله کوتاه‌مدت ${num(z)} است و خودش دلیل جابه‌جایی نیست.`],
-    [/^already in (.+), the cheaper pure gram$/, (_, name) => `الان در ${venue(name)} هستیم؛ این بازار گرم خالص ارزان‌تری می‌دهد.`],
     [/^(.+) is the cheaper pure gram, but that session is closed; cash waits instead of buying the richer open venue$/, (_, name) => `${venue(name)} گرم خالص ارزان‌تری دارد، اما آن بازار بسته است. نقد می‌ماند و بازار گران‌ترِ باز خریده نمی‌شود.`],
     [/^Tehran gold is cheaper, but that session is closed; keep (.+) until the switch can fill$/, (_, names) => `طلای تهران ارزان‌تر است، اما آن بازار بسته است. ${names.split(", ").map(venue).join("، ")} تا زمان جابه‌جایی می‌ماند.`],
     [/^move (.+) into (.+): the round trip adds ([-0-9.]+) percent of gold weight after costs$/, (_, source, target, gain) => `از ${venue(source)} به ${venue(target)} بروید. این رفت‌وبرگشت بعد از هزینه حدود ${num(gain)} درصد به وزن طلا اضافه می‌کند.`],
@@ -338,17 +338,44 @@ function spotNote(row) {
   return [kind, names.join("، "), fresh, stamp].filter(Boolean).join(" · ");
 }
 
-function statusHtml(row, storage) {
+function parseStamp(ts) {
+  if (!ts) return null;
+  let text = String(ts).trim();
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(text) && !/[zZ]$/.test(text) && !/[+-]\d{2}:\d{2}$/.test(text)) {
+    text += "Z";
+  }
+  const date = new Date(text);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
+function tickAgeChip(ts) {
+  const date = parseStamp(ts);
+  if (!date) return "";
+  const seconds = Math.max(0, Math.round((Date.now() - date.getTime()) / 1000));
+  if (seconds < 45) return chip("قیمت تازه", "ok");
+  if (seconds < 180) return chip(`آخرین قیمت ${fmt(seconds, 0)} ثانیه پیش`);
+  return chip(`قیمت ${fmt(Math.round(seconds / 60), 0)} دقیقه کهنه است`, "bad");
+}
+
+function waitingConfirm(arb) {
+  return Boolean(arb && arb.awaiting_confirmation);
+}
+
+function statusHtml(row, storage, scan) {
   if (!row || !row.ts) return chip("هنوز قیمتی نرسیده است");
   const quality = coreQuality(row.quality);
+  const action = { switch: "جابه‌جایی", hold: "نگهداری", wait: "صبر", deploy: "ورود" }[(scan && scan.action) || ""] || "";
   const chips = [
     chip(row.in_tehran_hours ? "بازار تهران باز است" : "بازار تهران بسته است", row.in_tehran_hours ? "ok" : ""),
     chip(`موقعیت: ${bookPlace(row)}`),
+    chip(`تصمیم: ${ACTIONS[row.signal_action] || "—"}`, row.signal_action === "BUY" || row.signal_action === "SELL" ? "ok" : ""),
     chip(
       quality === "سالم" ? "قیمت‌ها تأیید شد" : quality === "نامعتبر" ? "قیمت نامعتبر است" : quality === "یک منبع" ? "قیمت از یک منبع" : "کیفیت قیمت مشخص نیست",
       quality === "نامعتبر" ? "bad" : quality === "سالم" ? "ok" : "",
     ),
+    tickAgeChip(row.ts),
   ];
+  if (action) chips.push(chip(`سنجش بازار: ${action}`, scan.action === "switch" ? "ok" : ""));
   if (row.half_life != null) chips.push(chip(`بازگشت تقریبی ${fmt(row.half_life, 1)} نوبت`));
   if (row.killed) chips.push(chip("خرید به‌خاطر افت طلا متوقف است", "bad"));
   if (BASIS[row.basis]) chips.push(chip(BASIS[row.basis]));
@@ -550,11 +577,11 @@ function renderDesk(book) {
       ? `طلا را از ${venue(arb.move_from)} به ${venue(arb.move_to)} ببرید. این جابه‌جایی بعد از هزینه حدود ${fmt(arb.gain_pct, 2)} درصد به وزن طلا اضافه می‌کند.`
       : arb.session_blocked
         ? `جابه‌جایی از ${venue(arb.move_from)} به ${venue(arb.move_to)} بعد از هزینه به‌صرفه است، اما بازار تهران بسته است.`
-        : arb.wait_for && !(arb.held || []).includes(arb.wait_for)
+          : arb.wait_for && !(arb.held || []).includes(arb.wait_for)
           ? `${venue(arb.wait_for)} ارزان‌تر است. تا باز شدن آن بازار، خرید بازار گران‌تر انجام نمی‌شود.`
           : arb.fx_blocked
             ? "فاصله توکن با انس نقدی یکی نیست. تا وقتی اختلاف تتر این فاصله را توضیح می‌دهد، جابه‌جایی انجام نمی‌شود."
-            : arb.confirmed === false
+            : waitingConfirm(arb)
               ? "گرم ارزان‌تر هنوز در دو نوبت پشت‌سرهم تأیید نشده است."
               : steps.length
         ? "برای نزدیک شدن به هدف، این جابه‌جایی‌ها پیشنهاد می‌شود. اختلاف قیمت سود قطعی نیست."
@@ -590,14 +617,26 @@ function renderScan(scan) {
     ? `از ${venue(best.source)} به ${venue(best.target)}؛ ${fmt(best.gain_bps, 1)} در ده‌هزار`
     : "جابه‌جاییِ بعد از هزینه، وزن طلا را زیاد نمی‌کند";
   const criteria = scan.criteria || {};
-  const venueRows = scan.venues.map((row) => `<tr>
-      <td>${esc(venue(row.venue))}</td>
+  const plan = scan.plan || {};
+  const held = new Set(scan.held || plan.held || []);
+  const confirmText = waitingConfirm(plan)
+    ? "گرم ارزان‌تر هنوز تأیید نشده"
+    : plan.confirmed
+      ? "جابه‌جایی در دو نوبت تأیید شده"
+      : "برای نگهداری فعلی تأیید جدا لازم نیست";
+  const venueRows = scan.venues.map((row) => {
+    const cls = [held.has(row.venue) ? "held" : "", row.rank === 1 ? "cheapest" : ""].filter(Boolean).join(" ");
+    return `<tr class="${cls}">
+      <td>${esc(venue(row.venue))}${held.has(row.venue) ? " · الان در دفتر" : ""}</td>
       <td dir="ltr">${row.rank == null ? "—" : fmt(row.rank, 0)}</td>
       <td>${row.open ? "باز" : row.quoted ? "بسته" : "نامعتبر"}</td>
       <td>${esc({ good: "خوب", degraded: "یک منبع", bad: "نامعتبر" }[row.quality] || row.quality || "—")}</td>
+      <td dir="ltr">${px(row.bid)}</td>
+      <td dir="ltr">${px(row.ask)}</td>
       <td dir="ltr">${fmt(row.buy_cost, 0)}</td>
       <td dir="ltr">${fmt(row.sell_proceeds, 0)}</td>
-    </tr>`).join("");
+    </tr>`;
+  }).join("");
   const blockers = { quality: "کیفیت قیمت", session: "بازار بسته", depth: "عمق دفتر", costs: "هزینه" };
   const switchRows = (scan.switches || []).map((row) => `<tr>
       <td>از ${esc(venue(row.source))} به ${esc(venue(row.target))}</td>
@@ -608,9 +647,9 @@ function renderScan(scan) {
     </tr>`).join("");
   host.innerHTML = `
     <p>تصمیم این نوبت: ${esc(action)}. ${esc(bestText)}.</p>
-    <p>حد نگه داشتن ${fmt(criteria.hold_margin_bps, 0)} در ده‌هزار، حد ورود ${fmt(criteria.hurdle_bps, 0)} در ده‌هزار، لغزش ${fmt(criteria.slippage_bps, 0)} در ده‌هزار، تأیید ${fmt(criteria.confirm_bars, 0)} نوبت.</p>
+    <p>حد نگه داشتن ${fmt(criteria.hold_margin_bps, 0)} در ده‌هزار، حد ورود ${fmt(criteria.hurdle_bps, 0)} در ده‌هزار، لغزش ${fmt(criteria.slippage_bps, 0)} در ده‌هزار، تأیید ${fmt(criteria.confirm_bars, 0)} نوبت. ${esc(confirmText)}.</p>
     <div class="table-scroll"><table>
-      <tr><th>بازار</th><th>رتبه</th><th>وضعیت</th><th>کیفیت</th><th>هزینه خرید هر گرم خالص</th><th>دریافتی فروش هر گرم خالص</th></tr>
+      <tr><th>بازار</th><th>رتبه</th><th>وضعیت</th><th>کیفیت</th><th>خرید</th><th>فروش</th><th>هزینه خرید هر گرم خالص</th><th>دریافتی فروش هر گرم خالص</th></tr>
       ${venueRows}
     </table></div>
     <div class="table-scroll"><table>
@@ -630,13 +669,13 @@ function renderArb(arb) {
     ? `از ${venue(arb.move_from)} به ${venue(arb.move_to)}؛ هر ۱۰۰ گرم خالص حدود ${fmt(arb.gain_pct, 2)} گرم بیشتر`
     : arb.session_blocked
       ? "جابه‌جایی به‌صرفه است، اما بازار تهران بسته است"
-      : arb.wait_for && !(arb.held || []).includes(arb.wait_for)
-        ? `${venue(arb.wait_for)} ارزان‌تر است و تا باز شدن آن بازار صبر می‌شود`
-        : arb.fx_blocked
-          ? "فاصله توکن با انس نقدی یکی نیست"
-          : arb.confirmed === false
-            ? "گرم ارزان‌تر هنوز تأیید نشده است"
-            : "بعد از کارمزد و اختلاف خریدوفروش، جابه‌جایی وزن طلا را زیاد نمی‌کند";
+        : arb.wait_for && !(arb.held || []).includes(arb.wait_for)
+          ? `${venue(arb.wait_for)} ارزان‌تر است و تا باز شدن آن بازار صبر می‌شود`
+          : arb.fx_blocked
+            ? "فاصله توکن با انس نقدی یکی نیست"
+            : waitingConfirm(arb)
+              ? "گرم ارزان‌تر هنوز تأیید نشده است"
+              : "بعد از کارمزد و اختلاف خریدوفروش، جابه‌جایی وزن طلا را زیاد نمی‌کند";
   const bubble = (value, rich, cheap) => {
     if (value == null || !Number.isFinite(Number(value))) return ["", ""];
     if (value > 0) return [rich, "sell"];
@@ -674,15 +713,20 @@ function render(body) {
     banner.classList.add("hidden");
   }
   document.getElementById("clock").textContent = k.ts ? when(k.ts) : "منتظر اولین قیمت";
-  document.getElementById("status").innerHTML = statusHtml(k, body.storage);
+  document.getElementById("status").innerHTML = statusHtml(k, body.storage, body.scan);
   renderArb(body.arb);
   renderScan(body.scan);
+  const spreadNote = (bid, ask, fallback) => {
+    if (bid == null && ask == null) return fallback || "";
+    return `خرید ${fmt(bid, 0)} · فروش ${fmt(ask, 0)}`;
+  };
   document.getElementById("quotes").innerHTML = [
-    tile("طلای ۱۸ عیار، تومان هر گرم", fmt(k.gold_18k, 0)),
+    tile("طلای ۱۸ عیار، تومان هر گرم", fmt(k.gold_18k, 0), spreadNote(k.gold_18k_bid, k.gold_18k_ask)),
     tile("تتر، تومان", fmt(k.usdt, 0)),
     tile("انس جهانی نقدی، دلار", fmt(k.xau_usd, 2), spotNote(k)),
     tile("پکس‌گلد، توکن نوبیتکس، تتر", fmt(k.paxg_usdt, 2), "قیمت توکن، جدا از انس نقدی"),
-    tile("پکس‌گلد، توکن نوبیتکس، تومان", fmt(k.paxg_toman, 0), "قابل معامله در نوبیتکس"),
+    tile("پکس‌گلد، توکن نوبیتکس، تومان", fmt(k.paxg_toman, 0), spreadNote(k.paxg_bid, k.paxg_ask, "قابل معامله در نوبیتکس")),
+    tile("تترگلد، توکن نوبیتکس، تومان", fmt(k.xaut_toman, 0), spreadNote(k.xaut_bid, k.xaut_ask, "قابل معامله در نوبیتکس")),
     tile("ارزش منصفانه ۱۸ عیار، تومان", fmt(k.fair_free, 0), k.basis === "futures" ? "چون انس نقدی نیست، این عدد از آتی آمده" : ""),
   ].join("");
   document.getElementById("kpis").innerHTML = [
@@ -694,7 +738,7 @@ function render(body) {
     tile("نمره فاصله از میانگین", fmt(k.z_level == null ? k.z : k.z_level, 2), k.z == null ? "" : `نمره کوتاه‌مدت ${fmt(k.z, 2)}`),
     tile("امتیاز موقعیت", fmt(body.score, 1)),
     tile("تصمیم", ACTIONS[k.signal_action] || "—"),
-    tile("صرف احتمالی", fmt(k.edge_bps, 1)),
+    tile("صرف احتمالی", fmt(k.edge_bps, 1), "در ده‌هزار"),
   ].join("");
   renderAllocation(k.allocation || []);
 
@@ -784,8 +828,11 @@ document.getElementById("desk").addEventListener("click", (event) => {
 });
 
 let seen = "";
+let loading = false;
 
 async function refresh() {
+  if (loading) return;
+  loading = true;
   const banner = document.getElementById("banner");
   try {
     const response = await fetch("/api/dashboard");
@@ -797,12 +844,17 @@ async function refresh() {
     if (!response.ok) throw new Error(String(response.status));
     const body = await response.json();
     const key = JSON.stringify(body);
-    if (key === seen) return;
+    if (key === seen) {
+      if (lastBody) document.getElementById("status").innerHTML = statusHtml(lastBody.kpis || {}, lastBody.storage, lastBody.scan);
+      return;
+    }
     seen = key;
     render(body);
   } catch (err) {
     banner.textContent = "اتصال قطع شد. دوباره تلاش می‌کنیم.";
     banner.classList.remove("hidden");
+  } finally {
+    loading = false;
   }
 }
 

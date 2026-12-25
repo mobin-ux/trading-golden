@@ -228,7 +228,7 @@ def decide(
         reasons.append("token gap disagrees with spot gold while USDT is away from the free dollar")
     if plan.get("depth_blocked"):
         reasons.append("the visible book cannot fill the switch")
-    if plan.get("confirmed") is False:
+    if plan.get("awaiting_confirmation"):
         reasons.append("the cheaper gram is not confirmed on consecutive ticks")
     if index < portfolio.cooldown_until:
         reasons.append("cooldown after the last fill")

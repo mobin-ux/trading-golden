@@ -243,16 +243,30 @@ class Repository:
         return [dict(row) for row in rows]
 
     def integrity(self) -> dict[str, Any]:
+        """Check tick payloads in pages so a dashboard poll does not load the whole book."""
         with self._lock, self._connect() as conn:
-            rows = [dict(row) for row in conn.execute("SELECT ts, origin, payload, row_key FROM ticks")]
             counts = {
-                "ticks": len(rows),
+                "ticks": int(conn.execute("SELECT COUNT(*) FROM ticks").fetchone()[0]),
                 "signals": int(conn.execute("SELECT COUNT(*) FROM signals").fetchone()[0]),
                 "trades": int(conn.execute("SELECT COUNT(*) FROM trades").fetchone()[0]),
                 "providers": int(conn.execute("SELECT COUNT(*) FROM providers").fetchone()[0]),
                 "backups": int(conn.execute("SELECT COUNT(*) FROM backups").fetchone()[0]),
             }
-        problems = payload_problems(rows)
+        problems: list[str] = []
+        last_id = 0
+        while len(problems) < 20:
+            with self._lock, self._connect() as conn:
+                rows = [
+                    dict(row)
+                    for row in conn.execute(
+                        "SELECT id, ts, origin, payload, row_key FROM ticks WHERE id > ? ORDER BY id LIMIT 300",
+                        (last_id,),
+                    )
+                ]
+            if not rows:
+                break
+            problems.extend(payload_problems(rows))
+            last_id = int(rows[-1]["id"])
         report = {"ok": not problems, "problems": problems[:20], "counts": counts}
         self._integrity = report
         self._integrity_at = datetime.now(timezone.utc).timestamp()
@@ -312,22 +326,41 @@ class Repository:
 
     def status(self) -> dict[str, Any]:
         now = datetime.now(timezone.utc).timestamp()
-        if self._integrity is None or now - self._integrity_at > 60:
+        if self._integrity is None or now - self._integrity_at > 600:
             self.integrity()
         latest = self._latest_backup()
         assert self._integrity is not None
+        counts = dict(self._integrity["counts"])
+        counts["ticks"] = self.count_ticks()
         return {
             "driver": self.driver,
             "durable": self.durable,
-            "counts": self._integrity["counts"],
+            "counts": counts,
             "ok": self._integrity["ok"],
             "latest_backup": None if latest is None else latest["created_at"],
         }
 
+    def _all_ticks(self) -> list[dict[str, Any]]:
+        """Read tick bodies in pages so a backup does not hold the book lock for the whole table."""
+        ticks: list[dict[str, Any]] = []
+        last_id = 0
+        while True:
+            with self._lock, self._connect() as conn:
+                rows = conn.execute(
+                    "SELECT id, ts, origin, payload, row_key FROM ticks WHERE id > ? ORDER BY id LIMIT 300",
+                    (last_id,),
+                ).fetchall()
+            if not rows:
+                break
+            for row in rows:
+                ticks.append({"ts": row["ts"], "origin": row["origin"], "payload": row["payload"], "row_key": row["row_key"]})
+            last_id = int(rows[-1]["id"])
+        return ticks
+
     def backup(self) -> dict[str, Any]:
         """Copy the live rows into a snapshot. Live tables are left untouched."""
+        ticks = self._all_ticks()
         with self._lock, self._connect() as conn:
-            ticks = [dict(row) for row in conn.execute("SELECT ts, origin, payload, row_key FROM ticks ORDER BY id")]
             signals = [dict(row) for row in conn.execute("SELECT ts, action, edge_bps, confidence, body, row_key FROM signals ORDER BY id")]
             trades = [
                 dict(row)

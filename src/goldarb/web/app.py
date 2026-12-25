@@ -102,12 +102,31 @@ def _feat(latest: dict):
     )
 
 
+def _tick_held(latest: dict) -> list[str]:
+    held = []
+    if float(latest.get("grams_18k") or 0) > 1e-12:
+        held.append("gold_18k")
+    if float(latest.get("paxg_oz") or 0) > 1e-12:
+        held.append("paxg")
+    if float(latest.get("xaut_oz") or 0) > 1e-12:
+        held.append("xaut")
+    return held
+
+
 def _scan(latest: dict | None, ticks: list | None = None) -> dict | None:
     """The scan stored with the tick, or the same ranking rebuilt from stored mids."""
     if not latest:
         return None
     stored = latest.get("scan")
-    if isinstance(stored, dict) and stored.get("venues") and stored.get("plan"):
+    plan = stored.get("plan") if isinstance(stored, dict) else None
+    if (
+        isinstance(stored, dict)
+        and stored.get("venues")
+        and isinstance(plan, dict)
+        and "awaiting_confirmation" in plan
+        and list(plan.get("held") or []) == _tick_held(latest)
+        and list(stored.get("held") or []) == _tick_held(latest)
+    ):
         return stored
     try:
         from goldarb.config import load_settings
@@ -133,7 +152,13 @@ def _arb(latest: dict | None, ticks: list | None = None) -> dict | None:
     if not latest:
         return None
     stored = latest.get("arb")
-    if isinstance(stored, dict) and stored.get("hurdle_bps") is not None and "confirmed" in stored:
+    if (
+        isinstance(stored, dict)
+        and stored.get("hurdle_bps") is not None
+        and "confirmed" in stored
+        and "awaiting_confirmation" in stored
+        and list(stored.get("held") or []) == _tick_held(latest)
+    ):
         return stored
     try:
         from goldarb.config import load_settings
@@ -260,10 +285,12 @@ def create_app(repo: Repository, rate_per_minute: int = 120, refresh=None) -> Fa
     @app.get("/api/health")
     def health():
         try:
-            ticks = len(repo.ticks(1))
+            ticks = repo.count_ticks() if hasattr(repo, "count_ticks") else len(repo.ticks(1))
+            latest = repo.ticks(1)
         except Exception:
             return JSONResponse({"ok": False, "error": "خواندن دفتر ناموفق بود."}, status_code=500)
-        return {"ok": True, "ticks": ticks}
+        stamp = latest[-1].get("ts") if latest else None
+        return {"ok": True, "ticks": ticks, "ts": stamp}
 
     @app.middleware("http")
     async def head_as_get(request: Request, call_next):

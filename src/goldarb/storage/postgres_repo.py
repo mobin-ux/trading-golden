@@ -222,17 +222,31 @@ class PostgresRepository:
         return [dict(row) for row in rows]
 
     def integrity(self) -> dict[str, Any]:
+        """Check tick payloads in pages so a dashboard poll does not load the whole book."""
         with self._lock:
             conn = self._conn()
-            rows = [dict(row) for row in conn.execute("select ts, origin, payload, row_key from ticks").fetchall()]
             counts = {
-                "ticks": len(rows),
+                "ticks": int(conn.execute("select count(*) as n from ticks").fetchone()["n"]),
                 "signals": int(conn.execute("select count(*) as n from signals").fetchone()["n"]),
                 "trades": int(conn.execute("select count(*) as n from trades").fetchone()["n"]),
                 "providers": int(conn.execute("select count(*) as n from providers").fetchone()["n"]),
                 "backups": int(conn.execute("select count(*) as n from backups").fetchone()["n"]),
             }
-        problems = payload_problems(rows)
+        problems: list[str] = []
+        last_id = 0
+        while len(problems) < 20:
+            with self._lock:
+                rows = [
+                    dict(row)
+                    for row in self._conn().execute(
+                        "select id, ts, origin, payload, row_key from ticks where id > %s order by id limit 300",
+                        (last_id,),
+                    ).fetchall()
+                ]
+            if not rows:
+                break
+            problems.extend(payload_problems(rows))
+            last_id = int(rows[-1]["id"])
         report = {"ok": not problems, "problems": problems[:20], "counts": counts}
         self._integrity = report
         self._integrity_at = datetime.now(timezone.utc).timestamp()
@@ -292,22 +306,41 @@ class PostgresRepository:
 
     def status(self) -> dict[str, Any]:
         now = datetime.now(timezone.utc).timestamp()
-        if self._integrity is None or now - self._integrity_at > 60:
+        if self._integrity is None or now - self._integrity_at > 600:
             self.integrity()
         latest = self._latest_backup()
         assert self._integrity is not None
+        counts = dict(self._integrity["counts"])
+        counts["ticks"] = self.count_ticks()
         return {
             "driver": self.driver,
             "durable": self.durable,
-            "counts": self._integrity["counts"],
+            "counts": counts,
             "ok": self._integrity["ok"],
             "latest_backup": None if latest is None else latest["created_at"],
         }
 
+    def _all_ticks(self) -> list[dict[str, Any]]:
+        """Read tick bodies in pages so a backup does not hold the book lock for the whole table."""
+        ticks: list[dict[str, Any]] = []
+        last_id = 0
+        while True:
+            with self._lock:
+                rows = self._conn().execute(
+                    "select id, ts, origin, payload, row_key from ticks where id > %s order by id limit 300",
+                    (last_id,),
+                ).fetchall()
+            if not rows:
+                break
+            for row in rows:
+                ticks.append({"ts": row["ts"], "origin": row["origin"], "payload": row["payload"], "row_key": row["row_key"]})
+            last_id = int(rows[-1]["id"])
+        return ticks
+
     def backup(self) -> dict[str, Any]:
+        ticks = self._all_ticks()
         with self._lock:
             conn = self._conn()
-            ticks = [dict(row) for row in conn.execute("select ts, origin, payload, row_key from ticks order by id").fetchall()]
             signals = [
                 dict(row)
                 for row in conn.execute(

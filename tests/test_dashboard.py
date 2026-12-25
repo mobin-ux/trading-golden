@@ -1,4 +1,5 @@
 import asyncio
+from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -122,6 +123,16 @@ def test_head_probes_get_an_empty_success(tmp_path):
     assert style.status_code == 200
 
 
+def test_health_counts_ticks_and_reports_the_last_stamp(tmp_path):
+    repo = Repository(tmp_path / "health.sqlite")
+    repo.save_tick(datetime(2026, 12, 4, 12, tzinfo=timezone.utc), "live", {"gold_18k": 26_000_000})
+    client = TestClient(create_app(repo))
+    body = client.get("/api/health").json()
+    assert body["ok"] is True
+    assert body["ticks"] == 1
+    assert body["ts"]
+
+
 async def test_a_slow_refresh_keeps_saving_after_the_page_returns():
     from app import finish_step
 
@@ -164,6 +175,14 @@ def test_dashboard_empty_state(tmp_path):
     assert "سرمایه آزمایشی" in page.text
     assert 'id="arb"' in page.text
     assert 'id="scan"' in page.text
+    assert "scan-board" in page.text
+    script = client.get("/static/app.js")
+    assert script.status_code == 200
+    cheaper = script.text.index("already in (.+), the cheaper pure gram")
+    held = script.text.index("already in (gold_18k|paxg|xaut|usdt|cash)")
+    assert cheaper < held
+    assert "xaut_toman" in script.text
+    assert "awaiting_confirmation" in script.text
 
 
 def test_visitors_behind_one_proxy_do_not_share_a_limit(tmp_path):
@@ -205,6 +224,23 @@ def test_dashboard_reads_a_seeded_book(settings, tmp_path):
     assert body["arb"]["hurdle_bps"] >= body["arb"]["hold_margin_bps"]
     assert body["scan"]["venues"]
     assert body["scan"]["plan"]["hurdle_bps"] == body["arb"]["hurdle_bps"]
+    assert "awaiting_confirmation" in body["arb"]
+    assert "awaiting_confirmation" in body["scan"]["plan"]
+    assert body["kpis"]["xaut_toman"]
+    assert body["kpis"]["gold_18k_bid"]
+    assert body["kpis"]["xaut_ask"]
+    assert body["storage"]["counts"]["ticks"] > 0
+    held = []
+    if float(body["kpis"].get("grams_18k") or 0) > 1e-12:
+        held.append("gold_18k")
+    if float(body["kpis"].get("paxg_oz") or 0) > 1e-12:
+        held.append("paxg")
+    if float(body["kpis"].get("xaut_oz") or 0) > 1e-12:
+        held.append("xaut")
+    assert body["arb"]["held"] == held
+    assert body["scan"]["held"] == held
+    if held:
+        assert body["scan"]["action"] != "deploy"
     assert body["books"]["mandate"]["cash_toman"] == 100_000_000
     assert body["books"]["mandate"]["initial_pure_grams"] > 0
     assert [row["key"] for row in body["books"]["periods"]] == ["day", "week", "month", "year"]

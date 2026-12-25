@@ -38,12 +38,18 @@ def payload_from(
     body = {
         "origin": origin,
         "gold_18k": obs.gold_18k,
+        "gold_18k_bid": obs.gold_18k_bid,
+        "gold_18k_ask": obs.gold_18k_ask,
         "usd_free": obs.usd_free,
         "usdt": obs.usdt,
         "xau_usd": obs.xau_usd,
         "paxg_toman": obs.paxg_toman,
+        "paxg_bid": obs.paxg_bid,
+        "paxg_ask": obs.paxg_ask,
         "paxg_usdt": obs.paxg_usdt,
         "xaut_toman": obs.xaut_toman,
+        "xaut_bid": obs.xaut_bid,
+        "xaut_ask": obs.xaut_ask,
         "emami": obs.emami,
         "fair_free": feat.fair_18k_free,
         "fair_usdt": feat.fair_18k_usdt,
@@ -277,12 +283,18 @@ def persist_backtest(repo: Repository, result, settings: Settings) -> None:
         obs = bar_observation(bar, settings)
         feat = result.features[i]
         signal = result.signals[i]
-        book = Portfolio(cash_toman=result.cash_path[i])
+        pos = result.positions[i] if i < len(result.positions) else {}
+        book = Portfolio(
+            cash_toman=result.cash_path[i],
+            grams_18k=float(pos.get("grams_18k") or 0),
+            paxg_oz=float(pos.get("paxg_oz") or 0),
+            xaut_oz=float(pos.get("xaut_oz") or 0),
+        )
         body = payload_from(obs, feat, book, signal, origin, settings, [bar_observation(item, settings) for item in result.bars[: i + 1]])
         body["pure_grams"] = result.pure_grams[i]
         body["cash"] = result.cash_path[i]
-        if i < len(result.positions):
-            body.update(result.positions[i])
+        if pos:
+            body.update(pos)
         body["gram_wealth"] = result.gram_wealth_path[i]
         body["synthetic"] = bool(bar.synthetic)
         repo.save_tick(bar.ts, origin, body)

@@ -40,6 +40,28 @@ def test_backup_restores_missing_rows_and_keeps_newer_ones(tmp_path):
     assert prices == [26_000_000, 26_100_000]
 
 
+def test_status_counts_ticks_without_changing_the_book(tmp_path):
+    repo = Repository(tmp_path / "book.sqlite")
+    repo.save_tick(ASOF, "live", {"gold_18k": 26_000_000})
+    repo.save_tick(datetime(2026, 12, 4, 13, tzinfo=timezone.utc), "live", {"gold_18k": 26_100_000})
+    status = repo.status()
+    assert status["counts"]["ticks"] == 2
+    assert status["ok"]
+    assert repo.count_ticks() == 2
+    repo.save_tick(datetime(2026, 12, 4, 14, tzinfo=timezone.utc), "live", {"gold_18k": 26_200_000})
+    assert repo.status()["counts"]["ticks"] == 3
+
+
+def test_backup_keeps_every_tick_when_the_book_is_read_in_pages(tmp_path):
+    repo = Repository(tmp_path / "book.sqlite")
+    for index in range(320):
+        repo.save_tick(ASOF, "live", {"gold_18k": 26_000_000 + index, "n": index})
+    saved = repo.backup()
+    assert saved["ticks"] == 320
+    assert repo.count_ticks() == 320
+    assert repo.integrity()["ok"]
+
+
 def test_a_bad_payload_fails_the_integrity_check(tmp_path):
     repo = Repository(tmp_path / "book.sqlite")
     with repo._connect() as conn:

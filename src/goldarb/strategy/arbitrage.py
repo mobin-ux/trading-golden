@@ -342,6 +342,11 @@ def assess(
     plan = _raw_assess(obs, portfolio, settings, feat)
     confirmed = _confirmed(obs, portfolio, settings, history, plan)
     plan["confirmed"] = confirmed
+    awaiting = (not confirmed) and (
+        bool(plan.get("raw_clears"))
+        or (not plan["held"] and plan.get("cheap") is not None and not plan.get("wait_for"))
+    )
+    plan["awaiting_confirmation"] = awaiting
     if not confirmed:
         plan["clears"] = False
         if plan["held"]:

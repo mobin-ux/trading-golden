@@ -121,6 +121,24 @@ def test_an_empty_domestic_ladder_does_not_block_the_shop_quote(settings):
     assert report["plan"]["clears"]
 
 
+def test_holding_the_cheaper_gram_does_not_claim_confirmation_is_missing(settings):
+    cheap = 20_000_000
+    obs = _obs(
+        gold_18k=cheap,
+        gold_18k_bid=cheap * 0.997,
+        gold_18k_ask=cheap * 1.003,
+        in_tehran_hours=True,
+    )
+    held = Portfolio(cash_toman=0, grams_18k=2)
+    plan = scan(obs, held, settings, _ready(), [obs])["plan"]
+    assert plan["cheap_quoted"] == "gold_18k"
+    assert not plan["clears"]
+    assert plan["awaiting_confirmation"] is False
+    signal = decide(_ready(), obs, held, settings, 40, [obs])
+    assert signal.action == "HOLD"
+    assert not any("not confirmed" in reason for reason in signal.reasons)
+
+
 def test_decide_records_the_open_venue_ranking(settings):
     obs = _obs()
     signal = decide(_ready(), obs, Portfolio(cash_toman=0, grams_18k=2), settings, 40, [obs, obs])

@@ -320,10 +320,11 @@ function bookPlace(row) {
 
 function coreQuality(flags) {
   if (!flags) return "نامشخص";
-  if (flags.gold_18k === "bad" || flags.xau_usd === "bad") return "نامعتبر";
+  if (flags.gold_18k === "bad") return "نامعتبر";
   const fx = [flags.usd_free, flags.usdt].filter((flag) => flag);
   const intl = [flags.paxg_toman, flags.xaut_toman].filter((flag) => flag);
   if ((fx.length && fx.every((flag) => flag === "bad")) || (intl.length && intl.every((flag) => flag === "bad"))) return "نامعتبر";
+  if (flags.xau_usd === "bad") return "یک منبع";
   const watched = [flags.gold_18k, flags.xau_usd, fx.find((flag) => flag && flag !== "bad"), intl.find((flag) => flag && flag !== "bad")];
   if (watched.some((flag) => flag === "degraded")) return "یک منبع";
   if (watched.some(Boolean)) return "سالم";

@@ -253,15 +253,20 @@ def create_app(repo: Repository, rate_per_minute: int = 120, refresh=None) -> Fa
         score = None
         if latest:
             score = opportunity_score(_score_z(latest, _arb(latest, ticks)), latest.get("edge_bps"), latest.get("quality"))
+        gold_series = [row.get("gold_18k") for row in ticks]
+        stored_gold = repo.price_history("gold_18k", len(ticks) or 600) if hasattr(repo, "price_history") else []
+        if stored_gold and len(stored_gold) == len(ticks):
+            gold_series = [row.get("mid") for row in stored_gold]
         return {
             "origin": origin,
             "score": score,
             "arb": _arb(latest, ticks),
             "scan": _scan(latest, ticks),
             "kpis": latest,
+            "prices": repo.latest_prices() if hasattr(repo, "latest_prices") else [],
             "series": {
                 "ts": [row.get("ts") for row in ticks],
-                "gold": [row.get("gold_18k") for row in ticks],
+                "gold": gold_series,
                 "fair_free": [row.get("fair_free") for row in ticks],
                 "fair_usdt": [row.get("fair_usdt") for row in ticks],
                 "x": [row.get("x") for row in ticks],

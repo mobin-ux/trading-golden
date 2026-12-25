@@ -11,6 +11,7 @@ from typing import Any
 
 from goldarb.config import ROOT
 from goldarb.models import Fill, ProviderStatus, Signal, dumps_signal
+from goldarb.storage.prices import price_rows
 from goldarb.storage.snapshots import decode_snapshot, encode_snapshot, payload_problems, row_key, snapshot_sha
 from goldarb.storage.sqlite_repo import BACKUP_KEEP
 
@@ -99,6 +100,7 @@ class PostgresRepository:
                             raise RuntimeError(f"refusing destructive statement in {path.name}")
                         conn.execute(statement)
                     conn.execute("insert into schema_migrations (name) values (%s)", (path.name,))
+            self._backfill_prices(conn)
         finally:
             conn.close()
 
@@ -112,17 +114,20 @@ class PostgresRepository:
             conn.execute("delete from trades")
             conn.execute("delete from providers")
             conn.execute("delete from marks")
+            conn.execute("delete from prices")
 
     def save_tick(self, ts: datetime, origin: str, payload: dict[str, Any]) -> None:
         stamp = ts.isoformat()
         body = json.dumps(payload, default=str)
         key = row_key(stamp, origin, body)
         with self._lock:
-            self._conn().execute(
+            conn = self._conn()
+            conn.execute(
                 """insert into ticks (ts, origin, payload, row_key) values (%s, %s, %s, %s)
                    on conflict (row_key) do nothing""",
                 (stamp, origin, body, key),
             )
+            self._write_prices(conn, stamp, origin, payload)
 
     def save_signal(self, signal: Signal) -> None:
         stamp = signal.ts.isoformat() if signal.ts else ""
@@ -193,6 +198,83 @@ class PostgresRepository:
         with self._lock:
             return int(self._conn().execute("select count(*) as n from ticks").fetchone()["n"])
 
+    def count_prices(self) -> int:
+        with self._lock:
+            return int(self._conn().execute("select count(*) as n from prices").fetchone()["n"])
+
+    def latest_prices(self) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._conn().execute(
+                """select ts, origin, instrument, bid, ask, mid, quality, source, basis, quote_ts
+                   from prices
+                   where id in (select max(id) from prices group by instrument)
+                   order by instrument"""
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def price_history(self, instrument: str, limit: int = 600) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._conn().execute(
+                """select ts, origin, instrument, bid, ask, mid, quality, source, basis, quote_ts
+                   from prices where instrument = %s order by id desc limit %s""",
+                (instrument, limit),
+            ).fetchall()
+        return [dict(row) for row in reversed(rows)]
+
+    def _write_prices(self, conn, ts: str, origin: str, payload: dict[str, Any]) -> None:
+        for row in price_rows(ts, origin, payload):
+            conn.execute(
+                """insert into prices
+                   (ts, origin, instrument, bid, ask, mid, quality, source, basis, quote_ts, row_key)
+                   values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                   on conflict (row_key) do nothing""",
+                (
+                    row["ts"],
+                    row["origin"],
+                    row["instrument"],
+                    row["bid"],
+                    row["ask"],
+                    row["mid"],
+                    row["quality"],
+                    row["source"],
+                    row["basis"],
+                    row["quote_ts"],
+                    row["row_key"],
+                ),
+            )
+
+    def _backfill_prices(self, conn) -> None:
+        """Copy quotes out of older tick payloads. Existing price rows stay."""
+        ticks = int(conn.execute("select count(*) as n from ticks").fetchone()["n"])
+        if ticks == 0:
+            return
+        prices = int(conn.execute("select count(*) as n from prices").fetchone()["n"])
+        last_tick = conn.execute("select ts from ticks order by id desc limit 1").fetchone()
+        last_price = conn.execute("select ts from prices order by id desc limit 1").fetchone()
+        if (
+            prices >= ticks
+            and last_tick is not None
+            and last_price is not None
+            and last_price["ts"] >= last_tick["ts"]
+        ):
+            return
+        last_id = 0
+        while True:
+            rows = conn.execute(
+                "select id, ts, origin, payload from ticks where id > %s order by id limit 300",
+                (last_id,),
+            ).fetchall()
+            if not rows:
+                break
+            for row in rows:
+                try:
+                    payload = json.loads(row["payload"])
+                except json.JSONDecodeError:
+                    continue
+                if isinstance(payload, dict):
+                    self._write_prices(conn, row["ts"], row["origin"], payload)
+            last_id = int(rows[-1]["id"])
+
     def signals(self, limit: int = 40) -> list[dict[str, Any]]:
         with self._lock:
             rows = self._conn().execute(
@@ -231,6 +313,7 @@ class PostgresRepository:
                 "trades": int(conn.execute("select count(*) as n from trades").fetchone()["n"]),
                 "providers": int(conn.execute("select count(*) as n from providers").fetchone()["n"]),
                 "backups": int(conn.execute("select count(*) as n from backups").fetchone()["n"]),
+                "prices": int(conn.execute("select count(*) as n from prices").fetchone()["n"]),
             }
         problems: list[str] = []
         last_id = 0
@@ -312,6 +395,7 @@ class PostgresRepository:
         assert self._integrity is not None
         counts = dict(self._integrity["counts"])
         counts["ticks"] = self.count_ticks()
+        counts["prices"] = self.count_prices()
         return {
             "driver": self.driver,
             "durable": self.durable,
@@ -451,6 +535,7 @@ class PostgresRepository:
                     ),
                 )
                 inserted["providers"] += 1
+            self._backfill_prices(conn)
         self.integrity()
         return inserted
 

@@ -26,7 +26,7 @@ def test_packaged_files_match_the_project_copies():
     root = Path(__file__).parents[1]
     for name in ("default.yaml", "symbols.yaml"):
         assert (package / "config_files" / name).read_bytes() == (root / "config" / name).read_bytes()
-    for name in ("001_goldarb.sql", "002_mandate.sql"):
+    for name in ("001_goldarb.sql", "002_mandate.sql", "003_prices.sql"):
         assert (package / "migrations" / name).read_bytes() == (root / "migrations" / name).read_bytes()
 
 
@@ -168,6 +168,7 @@ def test_dashboard_empty_state(tmp_path):
     assert "/static/vazirmatn.woff2" in css.text
     body = client.get("/api/dashboard").json()
     assert body["kpis"] is None
+    assert body["prices"] == []
     assert body["signals"] == []
     assert body["trades"] == []
     assert body["books"]["ready"] is False
@@ -230,6 +231,8 @@ def test_dashboard_reads_a_seeded_book(settings, tmp_path):
     assert body["kpis"]["gold_18k_bid"]
     assert body["kpis"]["xaut_ask"]
     assert body["storage"]["counts"]["ticks"] > 0
+    assert body["storage"]["counts"]["prices"] > 0
+    assert any(row["instrument"] == "gold_18k" and row["mid"] == body["kpis"]["gold_18k"] for row in body["prices"])
     held = []
     if float(body["kpis"].get("grams_18k") or 0) > 1e-12:
         held.append("gold_18k")

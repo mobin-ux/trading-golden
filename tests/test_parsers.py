@@ -11,6 +11,24 @@ from tests.conftest import load_fixture
 ASOF = datetime(2026, 12, 4, tzinfo=timezone.utc)
 
 
+def test_tgju_keeps_a_live_ounce_clock_that_arrived_as_utc(settings):
+    fetched = datetime(2026, 12, 25, 2, 5, tzinfo=timezone.utc)
+    payload = {
+        "current": {
+            "ons": {"p": "3638.64", "ts": "2026-12-25 02:09:18"},
+            "tgju_gold_irg18": {"p": "249531000", "ts": "2026-12-25 05:35:13"},
+            "tgju_gold_irg18_buy": {"p": "247785000", "ts": "2026-12-25 05:35:13"},
+            "geram18": {"p": "248874000", "ts": "2026-12-25 05:35:13"},
+        }
+    }
+    quotes = {quote.instrument: quote for quote in parse_tgju(payload, settings.symbols["tgju"], fetched)}
+    ounce_age = (fetched - quotes["xau_usd"].ts).total_seconds()
+    gold_age = (fetched - quotes["gold_18k"].ts).total_seconds()
+    assert quotes["xau_usd"].last == 3638.64
+    assert abs(ounce_age) < 600
+    assert abs(gold_age) < 600
+
+
 def test_tgju_converts_rial_and_keeps_ons_in_usd(settings):
     quotes = {quote.instrument: quote for quote in parse_tgju(load_fixture("tgju_ajax.json"), settings.symbols["tgju"], ASOF)}
     assert quotes["gold_18k"].last == 26_837_600
@@ -78,6 +96,21 @@ def test_xau_parsers_keep_usd():
     yahoo = parse_yahoo_chart(load_fixture("yahoo_gcf.json"))
     assert yahoo is not None
     assert yahoo.basis == "futures"
+    newer = parse_yahoo_chart(
+        {
+            "chart": {
+                "result": [
+                    {
+                        "meta": {"regularMarketPrice": 3646.7, "regularMarketTime": 1798137897},
+                        "timestamp": [1798135200],
+                        "indicators": {"quote": [{"close": [3646.7]}]},
+                    }
+                ]
+            }
+        }
+    )
+    assert newer is not None
+    assert newer.ts.timestamp() == 1798137897
     gold = parse_goldapi(load_fixture("goldapi.json"))
     metal = parse_metalsdev(load_fixture("metalsdev.json"))
     assert gold is not None and gold.currency == "USD"

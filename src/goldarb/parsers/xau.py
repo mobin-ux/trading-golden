@@ -84,7 +84,16 @@ def parse_yahoo_chart(payload: dict, fetched_at: datetime | None = None) -> RawQ
     if price is None:
         return None
     stamps = result[0].get("timestamp") or []
-    ts = epoch_seconds(stamps[-1]) if stamps else fetched_at
+    candidates = []
+    if stamps:
+        candidates.append(epoch_seconds(stamps[-1]))
+    market_time = meta.get("regularMarketTime")
+    if market_time not in (None, ""):
+        try:
+            candidates.append(epoch_seconds(market_time))
+        except (TypeError, ValueError):
+            pass
+    ts = max(candidates) if candidates else fetched_at
     return RawQuote(
         instrument="xau_usd",
         source="yahoo",

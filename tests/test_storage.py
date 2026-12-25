@@ -11,6 +11,37 @@ from goldarb.strategy.decide import decide
 ASOF = datetime(2026, 12, 4, 12, tzinfo=timezone.utc)
 
 
+def test_saved_ticks_keep_queryable_bid_ask_prices(tmp_path):
+    repo = Repository(tmp_path / "book.sqlite")
+    repo.save_tick(
+        ASOF,
+        "live",
+        {
+            "gold_18k": 26_000_000,
+            "gold_18k_bid": 25_900_000,
+            "gold_18k_ask": 26_100_000,
+            "paxg_toman": 1_100_000_000,
+            "paxg_bid": 1_098_000_000,
+            "paxg_ask": 1_102_000_000,
+            "xau_usd": 3638.64,
+            "quality": {"gold_18k": "good", "paxg_toman": "degraded", "xau_usd": "degraded"},
+            "xau_source": "tgju",
+        },
+    )
+    latest = {row["instrument"]: row for row in repo.latest_prices()}
+    assert latest["gold_18k"]["bid"] == 25_900_000
+    assert latest["gold_18k"]["ask"] == 26_100_000
+    assert latest["paxg_toman"]["ask"] == 1_102_000_000
+    assert latest["xau_usd"]["source"] == "tgju"
+    history = repo.price_history("gold_18k", 5)
+    assert history[-1]["mid"] == 26_000_000
+    from goldarb.observe import observation_from_payload
+
+    restored = observation_from_payload(repo.ticks(1)[0])
+    assert restored.gold_18k_bid == 25_900_000
+    assert restored.paxg_ask == 1_102_000_000
+
+
 def test_restart_keeps_rows_and_a_second_migrate_does_not_wipe_them(tmp_path):
     path = tmp_path / "book.sqlite"
     repo = Repository(path)
@@ -109,6 +140,7 @@ def test_migration_files_are_found_from_the_project_root():
 
     names = [path.name for path in migration_files()]
     assert "001_goldarb.sql" in names
+    assert "003_prices.sql" in names
 
 
 def test_migration_files_do_not_delete_tables():

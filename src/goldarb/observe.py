@@ -81,7 +81,7 @@ def bar_observation(bar: Bar, settings: Settings) -> Observation:
 
 
 def observation_from_payload(row: dict) -> Observation:
-    """Rebuild a feature input from a stored tick. Bids are not required for the spread."""
+    """Rebuild a feature input from a stored tick, including the executable bid and ask."""
     from datetime import timezone
 
     stamp = datetime.fromisoformat(str(row["ts"]))
@@ -98,12 +98,19 @@ def observation_from_payload(row: dict) -> Observation:
     return Observation(
         ts=stamp,
         gold_18k=row.get("gold_18k"),
+        gold_18k_bid=row.get("gold_18k_bid"),
+        gold_18k_ask=row.get("gold_18k_ask"),
         usd_free=row.get("usd_free"),
         usdt=row.get("usdt"),
         xau_usd=row.get("xau_usd"),
         paxg_toman=row.get("paxg_toman"),
+        paxg_bid=row.get("paxg_bid"),
+        paxg_ask=row.get("paxg_ask"),
         xaut_toman=row.get("xaut_toman"),
+        xaut_bid=row.get("xaut_bid"),
+        xaut_ask=row.get("xaut_ask"),
         emami=row.get("emami"),
+        mesghal=row.get("mesghal"),
         paxg_usdt=row.get("paxg_usdt"),
         quality=quality,
         in_tehran_hours=bool(row.get("in_tehran_hours")),

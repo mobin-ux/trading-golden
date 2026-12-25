@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from goldarb.models import Fill, ProviderStatus, Signal, dumps_signal
+from goldarb.storage.prices import price_rows
 from goldarb.storage.snapshots import decode_snapshot, encode_snapshot, payload_problems, row_key, snapshot_sha
 
 
@@ -102,6 +103,22 @@ class Repository:
                     price REAL,
                     signal_action TEXT
                 );
+                CREATE TABLE IF NOT EXISTS prices (
+                    id INTEGER PRIMARY KEY,
+                    ts TEXT NOT NULL,
+                    origin TEXT NOT NULL,
+                    instrument TEXT NOT NULL,
+                    bid REAL,
+                    ask REAL,
+                    mid REAL,
+                    quality TEXT,
+                    source TEXT,
+                    basis TEXT,
+                    quote_ts TEXT,
+                    row_key TEXT NOT NULL UNIQUE
+                );
+                CREATE INDEX IF NOT EXISTS prices_instrument_ts ON prices(instrument, ts);
+                CREATE INDEX IF NOT EXISTS prices_ts ON prices(ts);
                 """
             )
             self._ensure_column(conn, "ticks", "row_key", "TEXT")
@@ -111,6 +128,7 @@ class Repository:
             conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS signals_row_key ON signals(row_key)")
             conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS trades_row_key ON trades(row_key)")
             self._backfill_keys(conn)
+            self._backfill_prices(conn)
 
     def _ensure_column(self, conn: sqlite3.Connection, table: str, column: str, decl: str) -> None:
         found = {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
@@ -145,6 +163,7 @@ class Repository:
             conn.execute("DELETE FROM trades")
             conn.execute("DELETE FROM providers")
             conn.execute("DELETE FROM marks")
+            conn.execute("DELETE FROM prices")
 
     def save_tick(self, ts: datetime, origin: str, payload: dict[str, Any]) -> None:
         stamp = ts.isoformat()
@@ -155,6 +174,7 @@ class Repository:
                 "INSERT INTO ticks (ts, origin, payload, row_key) VALUES (?, ?, ?, ?) ON CONFLICT(row_key) DO NOTHING",
                 (stamp, origin, body, key),
             )
+            self._write_prices(conn, stamp, origin, payload)
 
     def save_signal(self, signal: Signal) -> None:
         stamp = signal.ts.isoformat() if signal.ts else ""
@@ -216,6 +236,83 @@ class Repository:
         with self._lock, self._connect() as conn:
             return int(conn.execute("SELECT COUNT(*) FROM ticks").fetchone()[0])
 
+    def count_prices(self) -> int:
+        with self._lock, self._connect() as conn:
+            return int(conn.execute("SELECT COUNT(*) FROM prices").fetchone()[0])
+
+    def latest_prices(self) -> list[dict[str, Any]]:
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                """SELECT ts, origin, instrument, bid, ask, mid, quality, source, basis, quote_ts
+                   FROM prices
+                   WHERE id IN (SELECT MAX(id) FROM prices GROUP BY instrument)
+                   ORDER BY instrument"""
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def price_history(self, instrument: str, limit: int = 600) -> list[dict[str, Any]]:
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                """SELECT ts, origin, instrument, bid, ask, mid, quality, source, basis, quote_ts
+                   FROM prices WHERE instrument = ? ORDER BY id DESC LIMIT ?""",
+                (instrument, limit),
+            ).fetchall()
+        return [dict(row) for row in reversed(rows)]
+
+    def _write_prices(self, conn: sqlite3.Connection, ts: str, origin: str, payload: dict[str, Any]) -> None:
+        for row in price_rows(ts, origin, payload):
+            conn.execute(
+                """INSERT INTO prices
+                   (ts, origin, instrument, bid, ask, mid, quality, source, basis, quote_ts, row_key)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                   ON CONFLICT(row_key) DO NOTHING""",
+                (
+                    row["ts"],
+                    row["origin"],
+                    row["instrument"],
+                    row["bid"],
+                    row["ask"],
+                    row["mid"],
+                    row["quality"],
+                    row["source"],
+                    row["basis"],
+                    row["quote_ts"],
+                    row["row_key"],
+                ),
+            )
+
+    def _backfill_prices(self, conn: sqlite3.Connection) -> None:
+        """Copy quotes out of older tick payloads. Existing price rows stay."""
+        ticks = int(conn.execute("SELECT COUNT(*) FROM ticks").fetchone()[0])
+        if ticks == 0:
+            return
+        prices = int(conn.execute("SELECT COUNT(*) FROM prices").fetchone()[0])
+        last_tick = conn.execute("SELECT ts FROM ticks ORDER BY id DESC LIMIT 1").fetchone()
+        last_price = conn.execute("SELECT ts FROM prices ORDER BY id DESC LIMIT 1").fetchone()
+        if (
+            prices >= ticks
+            and last_tick is not None
+            and last_price is not None
+            and last_price["ts"] >= last_tick["ts"]
+        ):
+            return
+        last_id = 0
+        while True:
+            rows = conn.execute(
+                "SELECT id, ts, origin, payload FROM ticks WHERE id > ? ORDER BY id LIMIT 300",
+                (last_id,),
+            ).fetchall()
+            if not rows:
+                break
+            for row in rows:
+                try:
+                    payload = json.loads(row["payload"])
+                except json.JSONDecodeError:
+                    continue
+                if isinstance(payload, dict):
+                    self._write_prices(conn, row["ts"], row["origin"], payload)
+            last_id = int(rows[-1]["id"])
+
     def signals(self, limit: int = 40) -> list[dict[str, Any]]:
         with self._lock, self._connect() as conn:
             rows = conn.execute("SELECT ts, body FROM signals ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
@@ -251,6 +348,7 @@ class Repository:
                 "trades": int(conn.execute("SELECT COUNT(*) FROM trades").fetchone()[0]),
                 "providers": int(conn.execute("SELECT COUNT(*) FROM providers").fetchone()[0]),
                 "backups": int(conn.execute("SELECT COUNT(*) FROM backups").fetchone()[0]),
+                "prices": int(conn.execute("SELECT COUNT(*) FROM prices").fetchone()[0]),
             }
         problems: list[str] = []
         last_id = 0
@@ -332,6 +430,7 @@ class Repository:
         assert self._integrity is not None
         counts = dict(self._integrity["counts"])
         counts["ticks"] = self.count_ticks()
+        counts["prices"] = self.count_prices()
         return {
             "driver": self.driver,
             "durable": self.durable,
@@ -462,6 +561,7 @@ class Repository:
                     ),
                 )
                 inserted["providers"] += 1
+            self._backfill_prices(conn)
         self.integrity()
         return inserted
 
